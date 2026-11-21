@@ -1,7 +1,7 @@
 # AERIXIS — flood-rescue drone swarm
 
 **AERIXIS** is a flood-rescue drone swarm: Raspberry Pi 5 aircraft that execute their rescue missions
-onboard, and the AERIXIS Mission Control ground station on the laptop (`/home/prince/custom_gcs`).
+onboard, and the AERIXIS Mission Control ground station on the laptop (`/home/prince/aerixis_gcs`).
 Start here: [project handoff](PROJECT_MASTER_HANDOFF.md), [implementation status](docs/IMPLEMENTATION_STATUS.md),
 [Raspberry Pi 5 onboard guide](docs/RASPI5_ONBOARD_GUIDE.md).
 

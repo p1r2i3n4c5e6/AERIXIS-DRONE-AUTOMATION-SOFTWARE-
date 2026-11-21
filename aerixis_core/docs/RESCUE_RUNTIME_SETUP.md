@@ -53,11 +53,11 @@ source install/setup.bash
 ros2 launch as2_rescue_runtime rescue.launch.py drone_id:=drone0
 ```
 
-The supplied [aircraft profile](../rescue_ws/src/as2_rescue_runtime/config/aircraft.yaml) disables aircraft motion, gimbal control and payload actuation. The default launch does not connect to the A8; `start_gimbal:=true` enables attitude polling, with rotation still disabled. Camera/perception use the [existing separate launch](../rescue_ws/README.md). Copy the profile for each aircraft and use `profile:=/absolute/path/aircraft.yaml`. State directories default to separate namespace-specific locations.
+The supplied [aircraft profile](../aerixis/rescue_actions/as2_rescue_runtime/config/aircraft.yaml) disables aircraft motion, gimbal control and payload actuation. The default launch does not connect to the A8; `start_gimbal:=true` enables attitude polling, with rotation still disabled. Camera/perception use the [existing separate launch](../rescue_ws/README.md). Copy the profile for each aircraft and use `profile:=/absolute/path/aircraft.yaml`. State directories default to separate namespace-specific locations.
 
 Start the onboard mission manager using [its setup instructions](ONBOARD_MISSIONS.md). Its flight permission is a separate gate from the rescue runtime's motion flag and payload adapter's enable flag. Do not enable these flags as a substitute for qualifying the inputs below. Run only one flight-command owner; legacy GCS controls, standalone GoTo nodes or other ROS clients must not command the same aircraft concurrently. Runtime ownership is enforced within these managed actions, not across every possible external ROS publisher.
 
-Start the updated laptop application with `/home/prince/aerostack2/1_launch_gcs.sh`. Changes are in `/home/prince/custom_gcs/server.py`; the alternate packaged `as2_ground_control.server` entry point has not been migrated. In GCS:
+Start the updated laptop application with `/home/prince/aerostack2/1_launch_gcs.sh`. Changes are in `/home/prince/aerixis_gcs/backend/server.py`; the alternate packaged `as2_ground_control.server` entry point has not been migrated. In GCS:
 
 1. Add aircraft in Fleet, then select it.
 2. Open Mission Designer, choose a template and edit its nodes/ports. The library explains each type. Map waypoints can replace the checkpointed coverage group.

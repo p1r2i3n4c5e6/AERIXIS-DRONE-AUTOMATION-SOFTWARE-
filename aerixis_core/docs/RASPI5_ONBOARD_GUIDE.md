@@ -24,7 +24,7 @@ each other only.
   action (section 4b) — and `COM_OF_LOSS_T` = 1.0 s. `NAV_DLL_ACT` must stay **0**: PX4 never sees
   the GCS directly (the radio goes to the Pi), so a data-link-loss action would fire after arming.
   Set them in QGC, or with the FC USB cable on the Pi:
-  `rescue_ws/scripts/as2_pi.sh failsafe RTL` (prints all related parameters afterwards); in the
+  `aerixis/onboard_tools/as2_pi.sh failsafe RTL` (prints all related parameters afterwards); in the
   Docker image: `docker compose exec onboard /entrypoint.sh failsafe RTL /dev/ttyACM0`.
   These are the PX4 v1.14 names (`src/modules/commander/commander_params.c`); older PX4 used
   `COM_OBL_ACT`.
@@ -50,7 +50,7 @@ tracker stops itself at 78 °C.
 
 ## 4. Start
 ```bash
-~/aerostack2/rescue_ws/scripts/run_pi_launcher.sh
+~/aerostack2/aerixis/onboard_tools/run_pi_launcher.sh
 ```
 (or copy `rescue_ws/deploy/as2-launcher.desktop` to `~/.local/share/applications/`).
 
@@ -78,9 +78,9 @@ with the flight-controller link (its state is shown on that row); the Safety pro
 ## 4a. Fast headless start (no screen, starts at boot)
 One command, same links and settings as the GUI (`~/.config/as2/pi_launcher.json`):
 ```bash
-rescue_ws/scripts/as2_pi.sh start        # in this terminal, Ctrl+C stops
-rescue_ws/scripts/as2_pi.sh install      # once: systemd units, start at every boot (sudo)
-rescue_ws/scripts/as2_pi.sh up | down | status | logs [fc|guardian|onboard]
+aerixis/onboard_tools/as2_pi.sh start        # in this terminal, Ctrl+C stops
+aerixis/onboard_tools/as2_pi.sh install      # once: systemd units, start at every boot (sudo)
+aerixis/onboard_tools/as2_pi.sh up | down | status | logs [fc|guardian|onboard]
 ```
 Order: XRCE agent → FC guardian (ready in well under a second) → AERIXIS onboard + mission manager →
 GCS gateway → mesh → camera (if not *Off*). Links start 0.5–4 s apart (they used to wait up to
@@ -192,13 +192,13 @@ board that unlocks it, or lower *Min detection* on a bare Pi 5 after benchmarkin
 Logs: `~/.local/share/as2-rescue-logs/track-*.jsonl` (gimbal aim, guidance towards nadir,
 geotags, payload outcome) and `a8_tracker/` (tracker log). After a failed or aborted flight,
 the drone must be reconciled on the ground (GCS reconcile, or
-`rescue_ws/scripts/mission_cli.py reconcile --token-file ...`) before the next mission.
+`aerixis/onboard_tools/mission_cli.py reconcile --token-file ...`) before the next mission.
 
 ## 7. Test without hardware (laptop)
 ```bash
-rescue_ws/scripts/sitl_mission_test.sh human_geotag_resume       # or any mission name
-rescue_ws/scripts/sitl_mission_test.sh stop
+aerixis/onboard_tools/sitl_mission_test.sh human_geotag_resume       # or any mission name
+aerixis/onboard_tools/sitl_mission_test.sh stop
 ```
-`rescue_ws/scripts/sitl_onboard.sh` starts one guardian per drone and sets each PX4 instance's
+`aerixis/onboard_tools/sitl_onboard.sh` starts one guardian per drone and sets each PX4 instance's
 `COM_OBL_RC_ACT`/`COM_OF_LOSS_T` to `EMERGENCY_ACTION` (default RTL) with
 `px4_failsafe_params.py --sitl-instance N`.

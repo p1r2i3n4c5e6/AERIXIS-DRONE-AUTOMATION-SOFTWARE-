@@ -33,25 +33,34 @@ RUN git clone --depth 1 --branch v2.4.2 https://github.com/eProsima/Micro-XRCE-D
 # AeroStack2 packages the aircraft uses. Copied (and built) before the rescue code, so a software
 # update that only touches rescue_ws rebuilds in minutes instead of recompiling AeroStack2.
 WORKDIR /opt/as2
-COPY as2_core src/as2_core
-COPY as2_msgs src/as2_msgs
-COPY as2_behaviors src/as2_behaviors
-COPY as2_motion_reference_handlers src/as2_motion_reference_handlers
-COPY as2_state_estimator src/as2_state_estimator
-COPY as2_motion_controller src/as2_motion_controller
-COPY as2_behavior_tree src/as2_behavior_tree
-COPY as2_mavlink_gateway src/as2_mavlink_gateway
-COPY as2_python_api src/as2_python_api
-COPY projects/as2_platform_pixhawk src/projects/as2_platform_pixhawk
-COPY projects/px4_msgs src/projects/px4_msgs
+COPY framework/as2_core src/as2_core
+COPY framework/as2_msgs src/as2_msgs
+COPY framework/as2_behaviors src/as2_behaviors
+COPY framework/as2_motion_reference_handlers src/as2_motion_reference_handlers
+COPY framework/as2_state_estimator src/as2_state_estimator
+COPY framework/as2_motion_controller src/as2_motion_controller
+COPY framework/as2_behavior_tree src/as2_behavior_tree
+COPY aerixis/drone_link/as2_mavlink_gateway src/as2_mavlink_gateway
+COPY framework/as2_python_api src/as2_python_api
+COPY aerixis/flight_controller/as2_platform_pixhawk src/projects/as2_platform_pixhawk
+COPY aerixis/flight_controller/px4_msgs src/projects/px4_msgs
+# PX4 message translation (2026-11-16): older message versions + PX4's translation node, so one image
+# works with PX4 v1.16 and newer FC firmware (aerixis/onboard_tools/onboard_links.py starts it).
+COPY aerixis/flight_controller/px4_msgs_old src/projects/px4_msgs_old
+COPY aerixis/flight_controller/translation_node src/projects/translation_node
 # No trajectory generation (2026-10-25): nothing onboard starts it; MAVLink waypoint missions fly
 # as go_to legs (gateway use_trajectory:=false). Saves a long compile and its dependencies.
+# Network drops (2026-11-02 builds: GitHub "read operation timed out", then "Could not resolve
+# packages.ros.org" for one .deb): apt retries every download; rosdep update and install retry whole.
 ENV AS2_PACKAGES="as2_platform_pixhawk as2_state_estimator as2_motion_controller as2_behaviors_motion \
-as2_behavior_tree as2_mavlink_gateway as2_python_api px4_msgs"
-RUN apt-get update \
-    && (rosdep init 2>/dev/null || true) && rosdep update --rosdistro ${ROS_DISTRO} \
-    && rosdep install -y -r --rosdistro ${ROS_DISTRO} --ignore-src \
-        --from-paths $(colcon list --base-paths src --packages-up-to ${AS2_PACKAGES} --paths-only) \
+as2_behavior_tree as2_mavlink_gateway as2_python_api px4_msgs px4_msgs_old translation_node"
+RUN printf 'Acquire::Retries "8";\nAcquire::http::Timeout "30";\n' > /etc/apt/apt.conf.d/80-retries \
+    && apt-get update \
+    && (rosdep init 2>/dev/null || true) \
+    && (for i in 1 2 3 4 5; do rosdep update --rosdistro ${ROS_DISTRO} && break; echo "rosdep update failed ($i), retrying"; sleep 15; done) \
+    && (for i in 1 2 3; do rosdep install -y -r --rosdistro ${ROS_DISTRO} --ignore-src \
+        --from-paths $(colcon list --base-paths src --packages-up-to ${AS2_PACKAGES} --paths-only) && ok=1 && break; \
+        echo "rosdep install failed ($i), retrying"; sleep 20; apt-get update; done; [ "$ok" = 1 ]) \
     && rm -rf /var/lib/apt/lists/*
 RUN . /opt/ros/${ROS_DISTRO}/setup.sh \
     && MAKEFLAGS="-j${MAKE_JOBS}" colcon build --base-paths src --packages-up-to ${AS2_PACKAGES} \
@@ -59,9 +68,15 @@ RUN . /opt/ros/${ROS_DISTRO}/setup.sh \
     && rm -rf build log
 
 # Rescue overlay (its own workspace): changes most often, so it comes last.
-COPY rescue_ws/src rescue_ws/src
-COPY rescue_ws/scripts rescue_ws/scripts
-RUN rm -rf rescue_ws/src/as2_rescue_perception rescue_ws/src/*/build rescue_ws/src/*/install \
+# Rescue packages from their feature folders (2026-11-13); inside the image they stay in rescue_ws/src.
+COPY aerixis/mission_planning/as2_rescue_planner rescue_ws/src/as2_rescue_planner
+COPY aerixis/mission_manager/as2_mission_manager rescue_ws/src/as2_mission_manager
+COPY aerixis/rescue_actions/as2_rescue_runtime rescue_ws/src/as2_rescue_runtime
+COPY aerixis/rescue_actions/as2_rescue_rate_gate rescue_ws/src/as2_rescue_rate_gate
+COPY aerixis/camera_tracking/as2_a8_tracker rescue_ws/src/as2_a8_tracker
+COPY aerixis/collision_avoidance/as2_rescue_avoidance rescue_ws/src/as2_rescue_avoidance
+COPY aerixis/onboard_tools rescue_ws/scripts
+RUN rm -rf rescue_ws/src/*/build rescue_ws/src/*/install \
     && . /opt/ros/${ROS_DISTRO}/setup.sh && . install/setup.sh \
     && cd rescue_ws && MAKEFLAGS="-j${MAKE_JOBS}" colcon build --base-paths src --parallel-workers ${COLCON_WORKERS} \
         --cmake-args -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF && rm -rf build log
@@ -91,17 +106,26 @@ ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \
         build-essential cmake git python3-dev python3-pip python3-setuptools python3-wheel \
     && rm -rf /var/lib/apt/lists/*
-RUN git clone --depth 1 -b v${HAILORT_VERSION} https://github.com/hailo-ai/hailort.git /tmp/hailort \
-    && cmake -S /tmp/hailort -B /tmp/hailort/build -DCMAKE_BUILD_TYPE=Release \
-        -DHAILO_BUILD_EXAMPLES=OFF -DCMAKE_INSTALL_PREFIX=/opt/hailort \
+# One layer per network step and one for the long compile (2026-11-14): the laptop build lost 3.5 h
+# of HailoRT compile when the network dropped at its very last download (pybind11 for the Python
+# bindings), because a failed step keeps nothing. Now every download is retried, and a later
+# failure no longer throws away the compiled library.
+RUN for i in 1 2 3 4 5; do git clone --depth 1 -b v${HAILORT_VERSION} https://github.com/hailo-ai/hailort.git /tmp/hailort && break; \
+        echo "HailoRT clone failed ($i), retrying"; rm -rf /tmp/hailort; sleep 20; done; test -d /tmp/hailort/hailort
+# Configure (downloads the library's own dependencies) with retries, then compile and install.
+RUN for i in 1 2 3 4 5; do cmake -S /tmp/hailort -B /tmp/hailort/build -DCMAKE_BUILD_TYPE=Release \
+        -DHAILO_BUILD_EXAMPLES=OFF -DCMAKE_INSTALL_PREFIX=/opt/hailort && ok=1 && break; \
+        echo "HailoRT configure failed ($i), retrying"; rm -rf /tmp/hailort/build; sleep 20; done; [ "$ok" = 1 ] \
     && cmake --build /tmp/hailort/build --config release -j${MAKE_JOBS} \
-    && cmake --install /tmp/hailort/build \
-    && cd /tmp/hailort/hailort/libhailort/bindings/python/platform \
-    && HAILORT_INCLUDE_DIR=/opt/hailort/include \
-       LIBHAILORT_PATH=/opt/hailort/lib/libhailort.so.${HAILORT_VERSION} \
-       python3 setup.py bdist_wheel -d /opt/hailort/wheels \
-    && python3 -m pip wheel --no-cache-dir -w /opt/hailort/wheels netifaces \
-    && rm -rf /tmp/hailort
+    && cmake --install /tmp/hailort/build
+# Python bindings (hailo_platform): their CMake fetches pybind11 from GitHub; retried.
+RUN cd /tmp/hailort/hailort/libhailort/bindings/python/platform \
+    && for i in 1 2 3 4 5; do HAILORT_INCLUDE_DIR=/opt/hailort/include \
+         LIBHAILORT_PATH=/opt/hailort/lib/libhailort.so.${HAILORT_VERSION} \
+         python3 setup.py bdist_wheel -d /opt/hailort/wheels && ok=1 && break; \
+         echo "hailo_platform wheel failed ($i), retrying"; rm -rf build; sleep 20; done; [ "$ok" = 1 ]
+RUN for i in 1 2 3 4 5; do python3 -m pip wheel --no-cache-dir -w /opt/hailort/wheels netifaces && ok=1 && break; \
+        echo "netifaces wheel failed ($i), retrying"; sleep 20; done; [ "$ok" = 1 ]
 
 # ------------------------------------------------------------------ runtime
 FROM ros:${ROS_DISTRO}-ros-base-jammy
@@ -113,9 +137,11 @@ COPY --from=build /opt/as2 /opt/as2
 RUN apt-get update && apt-get install -y --no-install-recommends \
         python3-pip python3-venv python3-yaml python3-serial python3-psutil \
         libgl1 libglib2.0-0 iproute2 \
-    && (rosdep init 2>/dev/null || true) && rosdep update --rosdistro ${ROS_DISTRO} \
-    && rosdep install -y -r --rosdistro ${ROS_DISTRO} --ignore-src --dependency-types exec \
-        --from-paths /opt/as2/src /opt/as2/rescue_ws/src \
+    && (rosdep init 2>/dev/null || true) \
+    && (for i in 1 2 3 4 5; do rosdep update --rosdistro ${ROS_DISTRO} && break; echo "rosdep update failed ($i), retrying"; sleep 15; done) \
+    && (for i in 1 2 3; do rosdep install -y -r --rosdistro ${ROS_DISTRO} --ignore-src --dependency-types exec \
+        --from-paths /opt/as2/src /opt/as2/rescue_ws/src && ok=1 && break; \
+        echo "rosdep install failed ($i), retrying"; sleep 20; apt-get update; done; [ "$ok" = 1 ]) \
     && rm -rf /var/lib/apt/lists/* /opt/as2/src
 # MAVLink for the GCS gateway and the FC health tap, in ROS's Python (keeps ROS's numpy).
 RUN pip3 install --no-cache-dir --retries 8 "pymavlink>=2.4,<3"
@@ -145,6 +171,10 @@ ENV AS2_WORKSPACE=/opt/as2 \
 VOLUME ["/data"]
 WORKDIR /opt/as2
 COPY docker/raspberrypi5/entrypoint.sh /entrypoint.sh
+# AERIXIS software version (shown on the onboard panel; image tag pi5-v<version>).
+COPY VERSION /opt/as2/VERSION
+LABEL org.opencontainers.image.title="AERIXIS onboard (Raspberry Pi 5)" \
+      org.opencontainers.image.version="1.1.7"
 HEALTHCHECK --interval=30s --timeout=10s --start-period=90s --retries=3 \
     CMD python3 /opt/as2/rescue_ws/scripts/as2_onboard_service.py status >/dev/null || exit 1
 ENTRYPOINT ["/entrypoint.sh"]

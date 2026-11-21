@@ -1,0 +1,10 @@
+/**:
+  ros__parameters:
+    cmd_freq: 100.0  # Hz of platform commands send
+    info_freq: 10.0  # Hz of platform info publish
+    max_thrust: 15.0  # Max thrust to send to platform (N)
+    min_thrust: 0.15  # Min thrust to send to platform (N)
+    external_odom: false  # Flag to use external odometry source
+    fmu_prefix: '' # Prefix for FMU topics
+    odom_rate_hz: 50.0  # odometry handed to AS2 (pose/twist/tf); 0 = every PX4 message (100 Hz)
+    target_system_id: 1  # Target system ID for mavros

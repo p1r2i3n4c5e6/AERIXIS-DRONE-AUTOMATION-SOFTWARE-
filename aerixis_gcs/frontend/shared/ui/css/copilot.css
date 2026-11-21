@@ -1,0 +1,136 @@
+/* AERIXIS Copilot — chat panel redesign 2026-11-12 (loaded after gcs.css and hallmark.css).
+   A docked assistant: launcher button bottom-right, a panel that opens above it and closes on a
+   click outside, Esc, or the chevron. Uses the Hallmark tokens when present (fallbacks for the
+   glass theme). Every feature of the old panel stays: quick actions, plan card, steps, tasks. */
+
+.copilot.cp2 { right: 20px; bottom: 20px; gap: 12px; }
+
+/* ---------- launcher ---------- */
+.cp2 .copilot-fab { width: 56px; height: 56px; padding: 7px; border-radius: 18px; animation: none;
+  background: var(--color-accent, #4f6ef2) !important; border: 0; box-shadow: 0 10px 28px -10px rgb(30 50 120 / .55), 0 2px 6px rgb(0 0 0 / .12) !important;
+  transition: transform .18s ease, border-radius .18s ease; position: relative; }
+.cp2 .copilot-fab:hover { transform: translateY(-2px); }
+.cp2 .copilot-fab:focus-visible { outline: 3px solid color-mix(in srgb, var(--color-accent, #4f6ef2) 40%, transparent); outline-offset: 3px; }
+.cp2.open .copilot-fab { border-radius: 50%; transform: scale(.92); }
+.cp2 .cp-unread { position: absolute; top: -3px; right: -3px; width: 13px; height: 13px; border-radius: 50%;
+  background: var(--color-bad, #e5484d); border: 2px solid var(--color-raised, #fff); display: none; }
+.cp2.unread:not(.open) .cp-unread { display: block; }
+
+/* ---------- panel ---------- */
+.cp2 .copilot-panel { display: flex; width: min(410px, calc(100vw - 24px)); height: min(640px, calc(100vh - 110px));
+  border-radius: 16px; overflow: hidden; flex-direction: column;
+  background: var(--color-raised, var(--panel, #fff)) !important; color: var(--color-ink, var(--text));
+  border: 1px solid var(--color-line, var(--line)) !important;
+  box-shadow: 0 24px 60px -20px rgb(15 25 60 / .45), 0 2px 8px rgb(0 0 0 / .08) !important;
+  opacity: 0; transform: translateY(12px) scale(.98); transform-origin: bottom right; pointer-events: none;
+  visibility: hidden; transition: opacity .16s ease, transform .16s ease, visibility 0s linear .16s; }
+.cp2.open .copilot-panel { opacity: 1; transform: none; pointer-events: auto; visibility: visible; transition: opacity .16s ease, transform .16s ease; }
+@media (prefers-reduced-motion: reduce) { .cp2 .copilot-panel, .cp2 .copilot-fab { transition: none; } }
+
+.cp2 .copilot-panel header { display: flex; align-items: center; gap: 10px; padding: 12px 12px 12px 14px;
+  background: var(--color-raised, transparent); border-bottom: 1px solid var(--color-line, var(--line)); }
+.cp2 .copilot-avatar { width: 36px; height: 36px; border-radius: 11px; padding: 4px; background: var(--color-accent, #4f6ef2); }
+.cp2 .copilot-title b { font-size: 14px; letter-spacing: .1px; }
+.cp2 .cp-state { display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--color-ink-2, var(--muted)); }
+.cp2 .cp-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--color-ink-3, #999); flex: none; }
+.cp2 .cp-dot.ok { background: var(--color-ok, #22b07d); }
+.cp2 .cp-dot.warn { background: var(--color-warn, #f0a12c); animation: cp-pulse 1.2s ease-in-out infinite; }
+.cp2 .cp-dot.bad { background: var(--color-bad, #e5484d); }
+@keyframes cp-pulse { 50% { opacity: .35; } }
+.cp2 .copilot-panel .icon-btn { width: 32px; height: 32px; border-radius: 9px; border: 1px solid transparent; background: transparent;
+  color: var(--color-ink-2, var(--muted)); display: grid; place-items: center; cursor: pointer; }
+.cp2 .copilot-panel .icon-btn:hover { background: var(--color-well, rgba(127,127,127,.12)); color: var(--color-ink, var(--text)); }
+.cp2 .copilot-panel .icon-btn svg { width: 16px; height: 16px; }
+
+/* quick actions: a scrollable chip row */
+.cp2 .copilot-quick { display: flex; gap: 6px; padding: 10px 12px; overflow-x: auto; flex-wrap: nowrap; scrollbar-width: none;
+  border-bottom: 1px solid var(--color-line-2, var(--line-2)); }
+.cp2 .copilot-quick::-webkit-scrollbar { display: none; }
+.cp2 .cp-chip { flex: none; display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; border-radius: 999px; cursor: pointer;
+  font: 600 12px/1 var(--font-body, inherit); color: var(--color-ink, var(--text)); background: var(--color-well, rgba(127,127,127,.1));
+  border: 1px solid var(--color-line-2, transparent); }
+.cp2 .cp-chip:hover { border-color: var(--color-accent, #4f6ef2); color: var(--color-accent, #4f6ef2); }
+.cp2 .cp-chip.primary { background: var(--color-accent, #4f6ef2); color: var(--color-accent-ink, #fff); border-color: transparent; }
+.cp2 .cp-chip.primary:hover { filter: brightness(1.08); color: var(--color-accent-ink, #fff); }
+.cp2 .cp-chip svg { width: 14px; height: 14px; }
+
+/* messages */
+.cp2 .ai-log { flex: 1; padding: 14px 14px 6px; gap: 10px; scroll-behavior: smooth; background: var(--color-paper, transparent); }
+.cp2 .cp-row { display: flex; gap: 8px; align-items: flex-end; }
+.cp2 .cp-row.user { justify-content: flex-end; }
+.cp2 .cp-mini { width: 24px; height: 24px; border-radius: 8px; padding: 2px; flex: none; background: var(--color-accent, #4f6ef2); }
+.cp2 .cp-mini .robot { width: 100%; height: 100%; }
+.cp2 .ai-msg { max-width: 84%; padding: 9px 12px; border-radius: 14px; font-size: 13px; line-height: 1.5; white-space: pre-wrap; word-break: break-word; }
+.cp2 .ai-msg.user { background: var(--color-accent, #4f6ef2) !important; color: var(--color-accent-ink, #fff); border-bottom-right-radius: 4px; }
+.cp2 .ai-msg.assistant { background: var(--color-raised, rgba(255,255,255,.07)); border: 1px solid var(--color-line, rgba(255,255,255,.08)); border-bottom-left-radius: 4px; }
+.cp2 .ai-msg.error { border-color: color-mix(in srgb, var(--color-bad, #e5484d) 55%, transparent); background: color-mix(in srgb, var(--color-bad, #e5484d) 7%, var(--color-raised, transparent)); }
+.cp2 .cp-typing { display: inline-flex; gap: 4px; padding: 12px 14px; }
+.cp2 .cp-typing i { width: 6px; height: 6px; border-radius: 50%; background: var(--color-ink-3, #999); animation: cp-bounce 1.1s infinite ease-in-out; }
+.cp2 .cp-typing i:nth-child(2) { animation-delay: .15s; } .cp2 .cp-typing i:nth-child(3) { animation-delay: .3s; }
+@keyframes cp-bounce { 0%, 80%, 100% { transform: translateY(0); opacity: .5; } 40% { transform: translateY(-4px); opacity: 1; } }
+
+/* welcome card */
+.cp2 .cp-welcome { border: 1px solid var(--color-line, var(--line)); border-radius: 14px; padding: 14px; background: var(--color-raised, transparent); }
+.cp2 .cp-welcome h4 { margin: 0 0 4px; font-size: 15px; }
+.cp2 .cp-welcome p { margin: 0 0 10px; color: var(--color-ink-2, var(--muted)); font-size: 12.5px; }
+.cp2 .cp-can { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.cp2 .cp-can li { display: flex; gap: 8px; align-items: flex-start; font-size: 12.5px; }
+.cp2 .cp-can li span { width: 20px; height: 20px; flex: none; border-radius: 6px; display: grid; place-items: center; color: var(--color-accent, #4f6ef2);
+  background: var(--color-accent-wash, rgba(79,110,242,.12)); }
+.cp2 .cp-can li svg { width: 12px; height: 12px; }
+
+/* composer */
+.cp2 .ai-row { padding: 10px 12px 6px; gap: 8px; align-items: flex-end; border-top: 1px solid var(--color-line-2, var(--line-2)); background: var(--color-raised, transparent); }
+.cp2 .ai-input { min-height: 42px; max-height: 140px; resize: none; border-radius: 12px; padding: 10px 12px; font-size: 13px; line-height: 1.4;
+  background: var(--color-well, rgba(0,0,0,.2)); border: 1px solid var(--color-line-2, transparent); color: inherit; overflow-y: auto; }
+.cp2 .ai-input:focus { outline: none; border-color: var(--color-accent, #4f6ef2); background: var(--color-raised, transparent); }
+.cp2 .ai-send { width: 42px; height: 42px; padding: 0; border-radius: 12px; display: grid; place-items: center; flex: none; }
+.cp2 .ai-send svg { width: 16px; height: 16px; transform: rotate(-90deg); }
+.cp2 .cp-foot { padding: 0 14px 10px; font-size: 10.5px; color: var(--color-ink-3, var(--faint)); background: var(--color-raised, transparent); }
+
+/* plan / steps / warnings keep their layout; only the surfaces follow the theme */
+.cp2 .ai-plan, .cp2 .ai-ops { background: var(--color-well, rgba(127,127,127,.08)); border: 1px solid var(--color-line, var(--line)); border-radius: 12px; }
+.cp2 .ai-warn { color: var(--color-warn, #f0a12c); }
+
+@media (max-width: 600px) {
+  .copilot.cp2 { right: 10px; bottom: 10px; }
+  .cp2 .copilot-panel { width: calc(100vw - 20px); height: calc(100vh - 96px); }
+}
+
+/* ---------- Arm all / Disarm all (sidebar) and its report ---------- */
+.fc-btn.fc-arm .fc-ic { color: var(--color-warn, #f0a12c); }
+.arm-report { max-width: 520px; }
+.arm-list { display: grid; gap: 10px; max-height: 55vh; overflow-y: auto; }
+.arm-item { border: 1px solid var(--color-line, var(--line)); border-left: 3px solid var(--color-bad, #e5484d); border-radius: 10px; padding: 10px 12px; }
+.arm-item ul { margin: 6px 0 0; padding-left: 18px; display: grid; gap: 3px; font-size: 12.5px; }
+
+/* ---------- Diagnosis page (2026-11-12) ---------- */
+.dg-hero { display: flex; gap: 14px; align-items: center; padding: 16px 18px; border-radius: var(--radius-card, 14px);
+  background: var(--color-raised, var(--glass)); border: 1px solid var(--color-line, var(--line)); }
+.dg-hero h2 { margin: 0; font-size: 18px; }
+.dg-hero p { margin: 2px 0 0; color: var(--color-ink-2, var(--muted)); }
+.dg-ic { width: 44px; height: 44px; border-radius: 12px; display: grid; place-items: center; flex: none; color: #fff; }
+.dg-ic svg { width: 22px; height: 22px; }
+.dg-ic.ok { background: var(--color-ok, #22b07d); } .dg-ic.warn { background: var(--color-warn, #f0a12c); } .dg-ic.bad { background: var(--color-bad, #e5484d); }
+.dg-list { display: grid; gap: 14px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 460px), 1fr)); align-items: start; }
+.dg-items { display: grid; gap: 8px; }
+.dg-item { display: grid; grid-template-columns: 10px 1fr; gap: 10px; padding: 9px 11px; border-radius: 10px;
+  background: var(--color-well, rgba(127,127,127,.07)); border: 1px solid var(--color-line-2, transparent); }
+.dg-item b { font-size: 13px; }
+.dg-item p { margin: 3px 0 0; font-size: 12.5px; color: var(--color-ink-2, var(--muted)); }
+.dg-tech { display: block; margin-top: 4px; font: 11px/1.35 var(--font-outlier, ui-monospace, monospace); color: var(--color-ink-3, var(--faint)); word-break: break-word; }
+.dg-dot { width: 9px; height: 9px; border-radius: 50%; margin-top: 4px; background: var(--color-ink-3, #999); }
+.dg-item.bad .dg-dot { background: var(--color-bad, #e5484d); } .dg-item.warn .dg-dot { background: var(--color-warn, #f0a12c); }
+.dg-item.ok .dg-dot { background: var(--color-ok, #22b07d); } .dg-item.info .dg-dot { background: var(--color-accent, #4f6ef2); }
+.dg-item.bad { border-color: color-mix(in srgb, var(--color-bad, #e5484d) 35%, transparent); }
+
+/* ---------- Settings -> Components (2026-11-12) ---------- */
+.cmp-dialog { max-width: 560px; }
+.cmp-list { display: grid; gap: 10px; }
+.cmp-item { display: grid; grid-template-columns: 34px 1fr auto; gap: 12px; align-items: center; padding: 12px; border-radius: 12px;
+  border: 1px solid var(--color-line, var(--line)); background: var(--color-raised, transparent); }
+.cmp-item.on { border-color: color-mix(in srgb, var(--color-ok, #22b07d) 45%, transparent); }
+.cmp-item p { margin: 2px 0 4px; font-size: 12.5px; color: var(--color-ink-2, var(--muted)); }
+.cmp-item code { font-size: 11.5px; }
+.cmp-ic { width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; background: var(--color-well, rgba(127,127,127,.12)); color: var(--color-accent, #4f6ef2); }
+.cmp-ic svg { width: 18px; height: 18px; }

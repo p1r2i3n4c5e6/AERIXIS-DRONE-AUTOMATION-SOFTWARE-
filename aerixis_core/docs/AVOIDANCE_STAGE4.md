@@ -15,7 +15,7 @@ was that the AI? And: train it for the shortest, safest paths, close passes, no 
 
 1. **One separation setting** (`minimum_separation_m`) drives the separation gate, the avoidance radius,
    the brain's input and the return-height step. Default stays **10 m** (ordinary GNSS); **3 m only
-   with RTK on every drone** (`SEPARATION=3.0` in `rescue_ws/scripts/sitl_onboard.sh`).
+   with RTK on every drone** (`SEPARATION=3.0` in `aerixis/onboard_tools/sitl_onboard.sh`).
 2. **Gate margin from the real message age**: separation + both GNSS sigmas + both speeds x (age +
    0.2 s). With RTK over the base station at 1.5 m/s that is about 4 m; the avoidance keeps 1 m more.
 3. **Return home with AI on: at mission height**, flown through the avoidance layer (no climb). With

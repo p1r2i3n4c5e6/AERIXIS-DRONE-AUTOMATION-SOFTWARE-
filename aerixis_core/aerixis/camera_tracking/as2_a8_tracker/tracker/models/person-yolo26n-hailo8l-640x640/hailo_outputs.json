@@ -1,0 +1,17 @@
+[
+  {
+    "stride": 8,
+    "boxes": "yolo26n_person_640/conv61",
+    "scores": "yolo26n_person_640/conv64"
+  },
+  {
+    "stride": 16,
+    "boxes": "yolo26n_person_640/conv77",
+    "scores": "yolo26n_person_640/conv80"
+  },
+  {
+    "stride": 32,
+    "boxes": "yolo26n_person_640/conv91",
+    "scores": "yolo26n_person_640/conv94"
+  }
+]

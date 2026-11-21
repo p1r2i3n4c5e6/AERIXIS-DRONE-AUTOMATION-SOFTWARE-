@@ -7,7 +7,7 @@
 #                                        Connect page, serial port + baud)
 #   launch/gcs.sh stop | restart | status | logs | open
 #
-# GCS folder: $AERIXIS_GCS_DIR (default ~/custom_gcs). Web UI: http://localhost:8765
+# GCS folder: $AERIXIS_GCS_DIR (default ~/aerixis_gcs). Web UI: http://localhost:8765
 set -euo pipefail
 source "$(dirname -- "${BASH_SOURCE[0]}")/_common.sh"
 URL="http://localhost:${WEB_PORT:-8765}/"

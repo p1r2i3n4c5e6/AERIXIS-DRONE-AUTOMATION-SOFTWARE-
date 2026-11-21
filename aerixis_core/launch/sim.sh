@@ -6,7 +6,7 @@
 #                       [--arena] [--no-cameras] [--no-3d]
 #        N aircraft (default 1), 20 m apart; --home flies the world over your area (default:
 #        PX4's Zurich); --persons = simulated people in plan metres; --px4-only = no onboard stack
-#        --arena: the 300 x 300 m rescue arena (custom_gcs/simulation) centred on --home, 1-4
+#        --arena: the 300 x 300 m rescue arena (aerixis_gcs/simulation) centred on --home, 1-4
 #        aircraft with A8-like gimbal cameras (PX4 1.16), its 50 people for the simulated tracker,
 #        and a separate window with every drone's camera (--no-cameras: without it; --no-3d:
 #        without Gazebo's 3D window)
@@ -29,7 +29,7 @@ ARENA_SIM="${AERIXIS_ARENA_SIM:-$GCS_DIR/simulation/aerixis_sim}"   # rescue are
 port_open() { ss -uln 2>/dev/null | grep -c ":$1 " >/dev/null; }   # UDP port open (PX4 MAVLink)
 
 start() {
-  local n=1 home="" persons="6,-28;-5,16" onboard=1 arena=0 cameras=1 gui=1 sim_info=""
+  local n=1 home="" persons="6,-28;-5,16" onboard=1 arena=0 cameras=1 gui=1 sim_info="" engine=gazebo
   while [ $# -gt 0 ]; do
     case "$1" in
       --home) home=$2; shift 2 ;;
@@ -38,6 +38,7 @@ start() {
       --arena) arena=1; shift ;;
       --no-cameras) cameras=0; shift ;;
       --no-3d) gui=0; shift ;;
+      --engine) engine=$2; shift 2 ;;   # gazebo (3D, cameras) | sih (PX4 built-in physics, light)
       [1-9]) n=$1; shift ;;
       *) warn "unknown option $1"; exit 2 ;;
     esac
@@ -48,18 +49,22 @@ start() {
   if [ "$arena" = 1 ]; then
     [ "$n" -le 4 ] || { warn "the rescue arena fits 1 to 4 aircraft"; exit 2; }
     home=${home:-47.397742,8.545594,488}
-    local run; run=$(python3 "$ARENA_SIM/prepare_arena.py" --home "$home" --drones "$n") || { warn "arena preparation failed"; exit 1; }
+    case "$engine" in gazebo|sih) ;; *) warn "engine must be gazebo or sih"; exit 2 ;; esac
+    # SIH has no 3D world: no 3D window and no rendered drone cameras (the simulated A8 tracker
+    # still finds the arena's people from geometry).
+    [ "$engine" = sih ] && { gui=0; cameras=0; }
+    local run; run=$(python3 "$ARENA_SIM/prepare_arena.py" --home "$home" --drones "$n" --engine "$engine") || { warn "arena preparation failed"; exit 1; }
     sim_info="$run/sim_info.json"
     # Own ROS domain: a real Pi on the same Wi-Fi also publishes /drone0 (FC topics) on domain 0.
     export ROS_DOMAIN_ID="${SIM_ROS_DOMAIN_ID:-37}"
     echo "$ROS_DOMAIN_ID" > "$STATE/run/arena.domain"
     echo "$run" > "$STATE/run/arena.dir"
-    say "AERIXIS simulation: $n aircraft in the rescue arena at $home"
+    say "AERIXIS simulation: $n aircraft in the rescue arena at $home (engine: $engine)"
     start_bg px4 bash "$ARENA_SIM/arena_px4.sh" "$run"
   else
     rm -f "$STATE/run/arena.dir"
     say "AERIXIS simulation: $n aircraft${home:+ at $home}"
-    start_bg px4 env SITL_HOME="$home" bash "$REPO/3_launch_simulation.sh" "$n"
+    start_bg px4 env SITL_HOME="$home" bash "$REPO/launch/3_launch_simulation.sh" "$n"
   fi
   echo -n "  waiting for PX4"
   for _ in $(seq 1 150); do
@@ -160,6 +165,7 @@ case "${1:-start}" in
         stop_bg px4 20; rm -f "$STATE/run/arena.dir" "$STATE/run/arena.domain" ;;
   add) add_drone ;;
   gui) [ -f "$STATE/run/arena.dir" ] || { warn "no arena simulation running"; exit 1; }
+       grep -q '"engine": "sih"' "$(cat "$STATE/run/arena.dir")/sim_info.json" 2>/dev/null && { warn "the light simulator (SIH) has no 3D world"; exit 1; }
        start_bg gazebo-gui bash "$ARENA_SIM/gazebo_gui.sh" "$(cat "$STATE/run/arena.dir")" ;;
   status) status_bg px4 sitl-onboard sim-cameras gazebo-gui; for p in $(pgrep -x px4); do echo "  px4 pid $p"; done
           [ -f "$STATE/run/arena.dir" ] && echo "  arena: $(cat "$STATE/run/arena.dir")" || true ;;

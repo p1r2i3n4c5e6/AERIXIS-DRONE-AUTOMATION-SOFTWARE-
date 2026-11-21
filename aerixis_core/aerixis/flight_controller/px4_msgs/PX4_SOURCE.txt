@@ -1,0 +1,3 @@
+PX4 messages from PX4-Autopilot f31e1c42776789dadf9c2d698a91a66e0c559820 (2026-02-03, main after v1.17.0),
+the firmware on the Arkin Aeromind6X. Copied like PX4 Tools/copy_to_ros_ws.sh. Previous set (release/1.16,
+px4_msgs 392e831): ~/AERIXIS_backups/code_backups/2026-11-16/px4_msgs_release1.16_392e831.tgz

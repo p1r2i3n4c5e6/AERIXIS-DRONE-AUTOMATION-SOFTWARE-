@@ -12,23 +12,32 @@ log/
 rescue_ws/build/
 rescue_ws/install/
 rescue_ws/log/
-rescue_ws/src/as2_rescue_perception/
-rescue_ws/tests/
-as2_simulation_assets/
-as2_user_interfaces/
-projects/px4_vision/
+aerixis/camera_tracking/as2_rescue_perception/
+tests/
+framework/as2_simulation_assets/
+framework/as2_user_interfaces/
+aerixis/flight_controller/px4_vision/
 projects/gazebo/
 projects/crazyflie/
 projects/dji_osdk/
 docs/
 scratch/
-RASPI5_DEPLOYMENT_PACKAGE/
-integrations/
+deploy/
+legacy/
+tools/
+rescue_ws/src/
 **/*.ulg
 **/*.bag
 **/*.mcap
 # Aircraft only (2026-10-25): tests, evaluation results and SITL tools stay on the laptop.
-rescue_ws/src/*/test/
-rescue_ws/src/as2_a8_tracker/tracker/tests/
-rescue_ws/src/as2_rescue_avoidance/results/
-rescue_ws/scripts/sitl_*
+# Paths after the 2026-11-13 feature-folder reorganisation (the old rescue_ws/src/... lines never
+# matched again, so tests and results were being copied into the image).
+aerixis/*/*/test/
+aerixis/camera_tracking/as2_a8_tracker/tracker/tests/
+aerixis/camera_tracking/as2_a8_tracker/tracker/.pytest_cache/
+aerixis/collision_avoidance/as2_rescue_avoidance/results/
+aerixis/onboard_tools/sitl_*
+# Stale build output left inside a package folder (as2_mavlink_gateway/build): never ship it.
+aerixis/*/*/build/
+aerixis/*/*/install/
+aerixis/*/*/log/

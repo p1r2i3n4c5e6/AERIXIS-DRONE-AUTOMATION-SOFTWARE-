@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# AERIXIS onboard software on this Raspberry Pi: one command for everyday use.
+#
+#   ./aerixis start | stop | restart     run it (it also starts by itself after a reboot)
+#   ./aerixis status                     state of every link (flight controller, radio, camera, ...)
+#   ./aerixis logs                       live output (Ctrl+C to leave)
+#   ./aerixis token                      drone ID, system ID and the pairing token for the ground station
+#   ./aerixis vision [hat|cpu|auto]      where person detection runs (hat = Hailo AI HAT); no word = show
+#   ./aerixis panel                      address of the onboard control panel
+#   ./aerixis version                    release that is running
+#   ./aerixis rollback                   go back to the release that ran before the last install
+#   ./aerixis shell                      ROS shell inside the container (ros2 topic list ...)
+# Nothing here arms or flies the aircraft. Do not restart or roll back while it is armed.
+set -euo pipefail
+HERE="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"; cd "$HERE"
+REPO=as2-rescue-onboard
+hat_number() {   # the AI HAT's device number can change between boots; the container needs the live one
+  local major; major="$(awk '$2=="hailo"{print $1}' /proc/devices)"
+  [ -n "$major" ] || return 0
+  touch .env
+  if ! grep -qx "HAILO_MAJOR=$major" .env; then
+    sed -i '/^HAILO_MAJOR=/d' .env; echo "HAILO_MAJOR=$major" >> .env
+    echo "AI HAT device number is now $major: recreating the container"; docker compose up -d --force-recreate onboard
+  fi
+}
+case "${1:-help}" in
+  start)    hat_number; docker compose up -d onboard ;;
+  stop)     docker compose stop onboard ;;
+  restart)  hat_number; docker compose up -d --force-recreate onboard ;;
+  status)   hat_number; docker compose ps onboard
+            # The link check fails while any link waits for its device (that also drives Docker's health
+            # state); here it only informs, so the power line and a following command still run.
+            docker compose exec onboard /entrypoint.sh status 2>&1 | cut -c1-110 || true
+            t="$(vcgencmd get_throttled 2>/dev/null | cut -d= -f2 || true)"
+            if [ -n "$t" ] && [ $((t & 0x1)) -ne 0 ]; then echo "POWER: UNDERVOLTAGE NOW ($t): fix the 5 V supply before flying"
+            elif [ -n "$t" ] && [ $((t & 0x10000)) -ne 0 ]; then echo "POWER: undervoltage happened since boot ($t): check the 5 V supply"; fi ;;
+  logs)     docker compose logs -f --tail 100 onboard ;;
+  token)    docker compose exec onboard /entrypoint.sh token ;;
+  vision)   docker compose exec onboard /entrypoint.sh vision "${2:-status}"
+            [ -n "${2:-}" ] && [ "${2:-}" != status ] && echo "Applies when the camera link next starts: ./aerixis restart (aircraft on the ground, disarmed)." || true ;;
+  panel)    for ip in $(hostname -I); do case "$ip" in *:*) ;; *) echo "http://$ip:8090" ;; esac; done ;;
+  version)  docker compose exec onboard cat /opt/as2/VERSION 2>/dev/null || echo "not running"
+            docker image inspect "$REPO:pi5" --format 'image {{index .Config.Labels "org.opencontainers.image.version"}} ({{.Id}})' 2>/dev/null || true ;;
+  rollback) docker image inspect "$REPO:pi5-prev" >/dev/null 2>&1 || { echo "No previous image kept on this Pi."; exit 1; }
+            docker tag "$REPO:pi5" "$REPO:pi5-undo"; docker tag "$REPO:pi5-prev" "$REPO:pi5"; docker tag "$REPO:pi5-undo" "$REPO:pi5-prev"; docker rmi "$REPO:pi5-undo" >/dev/null
+            docker compose up -d --force-recreate onboard; echo "Rolled back. ./aerixis rollback again returns to the newer release." ;;
+  shell)    docker compose exec onboard /entrypoint.sh shell ;;
+  *)        sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//' ;;
+esac

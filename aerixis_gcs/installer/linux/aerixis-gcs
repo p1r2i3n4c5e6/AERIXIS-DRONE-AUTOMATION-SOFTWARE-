@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# AERIXIS Mission Control (installed by the .deb): first start -> setup wizard; then start the
+# ground-station server (if it is not running) and open its window.
+#   aerixis-gcs            start + open the window (desktop icon, menu)
+#   aerixis-gcs --setup    run the setup wizard again (components, desktop icon)
+#   aerixis-gcs --server   run the server in this terminal (logs on screen)
+#   aerixis-gcs --stop     stop the server
+set -euo pipefail
+PREFIX=/opt/aerixis
+CONF="${XDG_CONFIG_HOME:-$HOME/.config}/aerixis"
+LOGS="${XDG_STATE_HOME:-$HOME/.local/state}/aerixis"
+mkdir -p "$CONF" "$LOGS"
+# Paths of the optional parts chosen for this user (setup wizard).
+[ -f "$CONF/aerixis.env" ] && { set -a; . "$CONF/aerixis.env"; set +a; }
+export AERIXIS_CONFIG_DIR="$CONF" AERIXIS_GCS_DIR="$PREFIX/gcs"
+export AERIXIS_PYLIB="$PREFIX/lib/python"   # read by server.py only (never PYTHONPATH: simulated drones inherit it)
+PORT="${AERIXIS_PORT:-8765}"
+up() { curl -fsS -o /dev/null --max-time 1 "http://127.0.0.1:$PORT/api/state" 2>/dev/null; }
+server() {
+  exec python3 "$PREFIX/gcs/backend/server.py" --web-host "${AERIXIS_WEB_HOST:-127.0.0.1}" --web-port "$PORT" \
+    --gateway-host 127.0.0.1 --gateway-port "${AERIXIS_GATEWAY_PORT:-14550}" --listen-host 0.0.0.0 \
+    --listen-port "${AERIXIS_LISTEN_PORT:-14551}" --diagnostics-port "${AERIXIS_DIAG_PORT:-14552}"
+}
+case "${1:-}" in
+  --server) server ;;
+  --stop) pkill -f "$PREFIX/gcs/backend/server.py" && echo "AERIXIS stopped" || echo "not running"; exit 0 ;;
+  --setup) exec python3 "$PREFIX/installer/aerixis_setup_gui.py" ;;
+esac
+# First start for this user: the setup wizard (it starts the GCS itself when it finishes).
+if [ ! -f "$CONF/components.json" ] && [ "${1:-}" != --after-setup ] && [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
+  exec python3 "$PREFIX/installer/aerixis_setup_gui.py" --first-run
+fi
+SERVER_PID=0
+if ! up; then
+  nohup "$0" --server > "$LOGS/gcs.log" 2>&1 < /dev/null &
+  SERVER_PID=$!
+  for _ in $(seq 1 60); do up && break; sleep 0.5; done
+  up || { command -v zenity >/dev/null && zenity --error --title="AERIXIS" --text="The ground station did not start.\nLog: $LOGS/gcs.log" 2>/dev/null; exit 1; }
+fi
+# The application window (native GTK/WebKit window, no browser). Closing it quits the server this
+# launch started; a server that was already running (login service) keeps running.
+exec python3 "$PREFIX/gcs/frontend/app_window.py" --url "http://127.0.0.1:$PORT/" --server-pid "$SERVER_PID"

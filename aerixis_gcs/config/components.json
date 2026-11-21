@@ -1,0 +1,7 @@
+{
+  "components": {
+    "copilot": true,
+    "sim_light": true,
+    "sim_3d": true
+  }
+}

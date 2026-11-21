@@ -319,7 +319,7 @@ flowchart TD
 
 ## Current GCS-generated survey tree
 
-Source: /home/prince/custom_gcs/web/js/bt_studio.js generateBtXml(). For N GoTo survey waypoints: N + 5 action instances, 2 control instances, 0 condition instances, 0 decorator instances. The root and BehaviorTree XML wrappers are not executable nodes.
+Source: /home/prince/aerixis_gcs/frontend/js/bt_studio.js generateBtXml(). For N GoTo survey waypoints: N + 5 action instances, 2 control instances, 0 condition instances, 0 decorator instances. The root and BehaviorTree XML wrappers are not executable nodes.
 
 ```mermaid
 flowchart TD

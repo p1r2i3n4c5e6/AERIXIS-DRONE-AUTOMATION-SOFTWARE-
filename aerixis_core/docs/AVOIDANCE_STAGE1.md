@@ -5,7 +5,7 @@ path around the others (passing on the right, like people do) and still complete
 of today's "stop the mission and return". Stage 1 builds the tools and measures the classic method.
 Nothing here flies a real or simulated (Gazebo) drone yet: it is a fast 2-D simulator.
 
-Package: `rescue_ws/src/as2_rescue_avoidance` (pure Python, no ROS needed for the simulator).
+Package: `aerixis/collision_avoidance/as2_rescue_avoidance` (pure Python, no ROS needed for the simulator).
 
 | file | what |
 |---|---|
@@ -32,7 +32,7 @@ under the fleet's 10 m separation at some moment.
 | orca | edge | 0/1500 (0%) | 1/1500 (0.1%) | 1500/1500 (100.0%) | 0/1500 | 9.95 | 100% |
 | orca | lora | 0/1500 (0%) | 0/1500 (0.0%) | 1498/1500 (99.9%) | 0/1500 | 10.33 | 100% |
 
-Per-family table (detour, delay, passing side): `rescue_ws/src/as2_rescue_avoidance/results/stage1.md`
+Per-family table (detour, delay, passing side): `aerixis/collision_avoidance/as2_rescue_avoidance/results/stage1.md`
 (+ every episode in `stage1.json`).
 
 What this says:

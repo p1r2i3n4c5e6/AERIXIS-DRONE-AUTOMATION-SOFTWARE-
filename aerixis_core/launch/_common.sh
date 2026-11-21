@@ -1,7 +1,7 @@
 # Shared helpers for launch/*.sh (sourced, not run). Each component runs in the background in
 # its own process group; logs and PIDs live in $AERIXIS_STATE (default ~/.local/share/aerixis).
 REPO="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
-GCS_DIR="${AERIXIS_GCS_DIR:-$HOME/custom_gcs}"
+GCS_DIR="${AERIXIS_GCS_DIR:-$HOME/aerixis_gcs}"
 STATE="${AERIXIS_STATE:-$HOME/.local/share/aerixis}"
 mkdir -p "$STATE/logs" "$STATE/run"
 

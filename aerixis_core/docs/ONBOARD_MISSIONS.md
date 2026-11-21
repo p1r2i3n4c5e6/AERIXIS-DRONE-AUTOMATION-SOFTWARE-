@@ -24,7 +24,7 @@ On the companion computer:
 
 ```bash
 cd ~/aerostack2
-./rescue_ws/scripts/start_mission_manager.sh drone0
+./aerixis/onboard_tools/start_mission_manager.sh drone0
 ```
 
 This creates a private state directory and pairing token at `~/.local/share/as2-missions/drone0/pairing.token`. It listens on loopback port 8790 and defaults to **observation-only** execution. It does not launch the AERIXIS flight stack, configure a mesh radio, arm motors, or release a payload. Give every aircraft a different namespace.
@@ -37,9 +37,9 @@ ssh -N -L 8790:127.0.0.1:8790 USER@DRONE_ADDRESS
 
 Use the actual onboard username/address. For another aircraft, forward a different laptop port, for example `8791:127.0.0.1:8790`. SSH authentication and host verification remain enabled. For direct network access, the manager requires `--host ADDRESS --tls-cert CERT --tls-key KEY`; certificates must match the endpoint hostname/IP and be trusted by the laptop. A private CA can be configured with `AS2_FLEET_CA_FILE`. Certificate verification is never disabled. Tokens are not certificates.
 
-On the laptop, launch the existing GCS with `./1_launch_gcs.sh`, then open `http://127.0.0.1:8765`. The launcher serves `/home/prince/custom_gcs/server.py` and its `web/` directory.
+On the laptop, launch the existing GCS with `launch/1_launch_gcs.sh`, then open `http://127.0.0.1:8765`. The launcher serves `/home/prince/aerixis_gcs/backend/server.py` and its `web/` directory.
 
-1. Open **Fleet → Add aircraft**. Enter `drone0`, a display name, `http://127.0.0.1:8790` for the tunnel, and that aircraft's token. The token is stored in the laptop's private `custom_gcs/config/fleet.json`, not returned in status responses.
+1. Open **Fleet → Add aircraft**. Enter `drone0`, a display name, `http://127.0.0.1:8790` for the tunnel, and that aircraft's token. The token is stored in the laptop's private `aerixis_gcs/config/fleet.json`, not returned in status responses.
 2. Save the following as `bench.xml`, choose it, and select **Upload & validate**.
 3. Check the displayed revision and select **Start onboard**.
 4. In **Live tree**, inspect the actual runner's nodes and transitions. In **ROS nodes**, inspect only the selected namespace. Discovery does not prove component health.

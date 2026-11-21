@@ -1,0 +1,12 @@
+{
+  "drones": 1,
+  "home": [
+    47.39756,
+    8.5453303,
+    0.0
+  ],
+  "show3d": false,
+  "cameras": false,
+  "auto_stop": true,
+  "engine": "sih"
+}

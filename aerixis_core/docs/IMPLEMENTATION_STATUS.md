@@ -3,13 +3,792 @@
 What is built, what is verified, and what is still open. This file is written to be
 accurate rather than optimistic: SITL success is not flight qualification.
 
+
+## 2026-11-17 (23:10): real Pi + simulated FC mission test; flight priority + 50 Hz odometry
+
+- Method ("option B"): PX4 1.16 SIH SITL on the laptop, uxrce client restarted with -h 192.168.1.50 -p 8889
+  (over the switch; over the hotspot Wi-Fi RTT was 1-2 s = invalid). Pi pi_launcher.json fc_mode udp /
+  fc_udp_port 8889 (backup pi_launcher.json.before_sitl_20261117-171354) so the real FC (8888) is ignored.
+  Mission: `mission_cli.py run --kml sample_field_mission.kml --template survey --altitude 12 --spacing 15
+  --speed 2` inside the container (KML must be copied into the container after every recreate). Recorder
+  ~/pi_cpu_rec.sh + rec_analyse.py on the Pi.
+- Laptop enp7s0 still 192.168.1.10 (= FC address!): netplan change script never ran; while plugged into the
+  switch the Pi's ARP maps 192.168.1.10 to the laptop. Unplug the laptop before using the real FC.
+- **Fixes (image pi5-v1.1.7-quick9 1d73d4339064):** as2_onboard_service LINK_NICE: fc/guardian/as2 -10,
+  manager -5 (AERIXIS_FLIGHT_NICE), so flight > detector (-7) > tracker (-2); Pixhawk platform
+  `odom_rate_hz` (default 50, 0 = every PX4 message) rate-limits odometry into AS2 (pose/tf measured ~40 Hz
+  with SITL's uneven odometry).
+- **Result, same mission:** baseline SUCCESS, load median 15.2 / max 16.7, 3.72 cores, tracker 18.6 fps;
+  fixed SUCCESS, load 7.8 / 9.2, 3.10 cores, tracker 21.1 fps. Remaining big users: tracker ~0.8,
+  rescue_runtime 46 %, mavlink_gateway 24 %, platform 19 %.
+- Not yet: real-FC bench checks with the new image, clean full v1.1.7 build, geotagging (needs intrinsic +
+  extrinsic calibration and a ground-height source).
+- 23:20: SITL stopped, pi_launcher.json restored (fc_mode both, 8888), laptop unplugged from the switch; Pi
+  ARP 192.168.1.10 -> FC d2:02:98:xx:xx:xx again; real FC data back on quick9 (formats matched, odom 50 Hz,
+  battery 24.4 V 67 %, disarmed).
+
+## 2026-11-17 (22:30): panel video black in some browsers; lock losses = Pi CPU overload
+
+- **Black camera box** (GCS Onboard calibration page and the Claude app browser pane): the panel (:8090)
+  framed the tracker page on :8080; that browser does not load another origin's frame/image (even an
+  <img> from :8080 stayed 0x0), while :8080 opened directly works. Fix: panel relays the MJPEG itself at
+  `/camera/` + `/camera/stream.mjpg` (same origin), camFrames uses it; server.daemon_threads = True.
+  Verified: relay 55 frames/4 s on the Pi; in the pane the framed image is 640x464. Image pi5-v1.1.7-quick8.
+- **Lock losses now = CPU overload:** load average 12 on 4 cores, flight software 2.4 cores (60 %), free
+  0.41. Last 4 min: 12 "detector confirmation expired", 7 "OC-SORT identity changed", 7 releases.
+  Consumers: tracker 70+31+9 %, rescue_runtime 40 %, mavlink_gateway 31 % (busy since the GCS link
+  connected), platform 20 %, ~15 nodes 7-11 % each. /tf 102 Hz x 8 subscribers, twist 100 Hz x 7, pose
+  100 Hz: AS2 C++ nodes (controller_manager, TakeOff/GoTo/FollowPath/Land behaviours, platform, state
+  estimator); rescue Python nodes are already rate-gated. Proposed (not done): odometry 100 -> 50 Hz into
+  AS2 in the Pixhawk platform (setting), check the gateway's 31 %, SITL test before the Pi.
+
+## 2026-11-17 (22:00): gimbal bearing Kalman filter + A8 attitude feed fixed
+
+- Gimbal smoothing before: NO EKF. A8 stabilises itself (SIYI firmware, own IMU loop; we send 0x07
+  speed only). AERIXIS loop (hybrid_tracker UnifiedGimbalController, 50 Hz): aim-ahead from image-plane
+  speed (EMA 0.5, lead 0.2 s "max"), deadband 0.035, P on |e|^1.15 (kp 40/32, kd 0), EMA output alpha
+  0.25..0.65, cap 100. OC-SORT has a linear KF (box, identity only).
+- **New `tracker/src/bearing_kalman.py`:** per axis bearing = picture angle + k * A8 angle at the frame time,
+  constant-velocity KF (sigma_a 60 deg/s2, meas 0.7 deg, 5-sigma restart); the 50 Hz loop uses the
+  predicted offset at now + lead (existing deadband/gains/smoothing unchanged). k learned from the gimbal's
+  response to our commands (command sign vs measured rate, >= 15 samples, >= 75 % agreement) — NOT from
+  bearing smoothness (both signs are smooth while the gimbal follows). Falls back to the old aim until
+  learned or when attitude > 0.3 s old. A8_BEARING_KALMAN=0 disables. Status line shows aim:KF/IMG.
+- **A8 attitude feed was broken while the gimbal moved:** the A8 answers to the UDP port of the LATEST
+  packet; the reader had its own port, the controller sends 0x07 at ~46/s from another -> 0x0D answers
+  went to the controller's (unread, 213 KB queued) socket; gimbal/state fresh only 20/49, ages to 1.6 s.
+  Fix: AttitudeReader(sock=controller socket, start=False), started after the start-up centre check
+  (which reads that socket). After: 71 fresh in 10 s, age median 47 ms, max 138 ms; reported rate sign
+  = angle-change sign (84/85). Learned live: yaw k = -1 (an earlier +1 came from the broken feed).
+  0x25 attitude stream: no answer from this A8 (fw), not used.
+- Tests: tracker 126 pass (bearing 9, attitude socket 2 with a fake A8 that answers the latest sender).
+- Pi runs pi5 = pi5-v1.1.7-quick6 60e0ab8652a5 (quick5 = quick4 + as2_link/hybrid_tracker socket fix;
+  quick4 = quick3 + Kalman), pi5-prev = v1.1.6.
+- **Live 2 min with the fixed feed (22:07-22:09):** KF steered 73/73 locked samples (before the feed fix
+  7/67), gimbal/state fresh 39/39, signs yaw -1 pitch -1 learned in seconds, LOCKED 24.3 fps, 5 lock losses,
+  4 identity in doubt (user walking across to the edges).
+- **Stream picture:** the HUD banner was drawn OVER the top 104 px (29 %) of the 640x360 picture -> the
+  stream showed a 640x256 strip (looked like a wrong aspect). Now `HUD_BANNER_H` panel stacked ABOVE: stream
+  640x464 = panel + full 16:9 picture (A8 main stream 1280x720 scaled to 640x360); red lock box offset;
+  debug VideoWriter sized (fw, fh+104). Test tests/test_hud_layout.py. Verified on a live stream frame.
+  Pi: pi5 = pi5-v1.1.7-quick7. Source only (next build): "⚡ LATENCY" -> "LATENCY" (OpenCV drew "???").
+- Tracker tests 128 pass.
+
+## 2026-11-17 (20:30): after a Pi reboot — HAT unused (new device number) + FC address lost; both fixed
+
+- **HAT:** hailo_pci came up as char major **240** (was 510). The container only allows `c ${HAILO_MAJOR}`
+  from .env (510) -> HAT "does not answer" -> detection on CPU 198 ms, NanoTrack CPU 70 ms, CPU 93 % ->
+  big camera latency. Cause: at boot Docker restarts the container by itself; only `./aerixis start` re-reads
+  the major. Fixed: `./aerixis restart` (.env HAILO_MAJOR=240, container recreated, CPU-bar panel fix
+  re-copied) + boot check `~/aerixis_boot.sh` via user pi crontab `@reboot` (runs ./aerixis start from the
+  compose working_dir label; log ~/aerixis_boot.log). PCIe Gen3 x1 8 GT/s OK.
+- **FC address:** 192.168.1.50 made permanent in /etc/netplan/60-aerixis-camera.yaml (backup
+  .before_fc_eth_20261117; netplan generate OK; added live). FC data back (70 topics, 25.65 V); format checks
+  switched "(after the fallback)" = late-FC fix worked live.
+- **Remaining camera lag = tracker lock logic under HAT contention:** with a lock, detector + NanoTrack share
+  the HAT (npu 63-92 %), Track 46-58 ms, YOLO 40-100 ms, 15-20 fps; lock flips LOCKED/COAST: of the last 200
+  changes 45 x "OC-SORT identity changed; waiting for three matching detections" (IDs up to 130), 23 x
+  COAST "Nano 0.96; detector age 0.30 s", 21 x ambiguous candidate. Proposed (not done): trust Nano >= 0.9
+  up to ~1 s detector age, detector rate limit while LOCKED (~5 Hz), faster re-attach of new IDs.
+- Tracker code is byte-identical v1.1.5 -> running image (md5 of hybrid_tracker/dual_tracking/detector_models/
+  nano_hailo/as2_link): no regression from v1.1.6/7. What changed since the 14 Nov lock test: FC now
+  connected (+~1.3 cores flight software) and HAT shared detector+NanoTrack (already 90-100 % on 14 Nov).
+- **Done 2026-11-17 ~20:55 (tracker):** `DualTracker.wants_detection()` + hybrid_tracker submits to the
+  detector at most `A8_LOCKED_DETECT_HZ` (default 10; 0 = off) while LOCKED with Nano >= 0.8, no identity
+  work and not at the edge; full speed otherwise. Lone reborn ID (only detection of our class, id >
+  known_max_id) re-attaches at overlap >= 0.3 (0.5 next to others); old IDs still need 3. Log line
+  "Re-attach waits for 3 detections: ..." with the numbers. Tests: tracker 115 pass (5 new).
+- Pi now runs pi5 = pi5-v1.1.7-quick3 18b926ae4830 (quick2 + tracker files + onboard_web CPU-bar fix,
+  docker commit), pi5-prev = v1.1.6. Log: "Detector while locked: 10 Hz", HAT in use.
+- **Live test 2 min (user walking, 21:00-21:02 IST):** LOCKED 25.4 fps avg (before ~15-20), HAT 53-72 %
+  (before 89-92 %), NanoTrack 37 ms avg (16-65; before 46-58), detector 42-46 ms. Lock: 0 "identity in doubt"
+  (before 65 in 13 min), 3 lock losses (before 40 in 13 min), 9 "target left the frame" (edges). Re-attach
+  waits seen: old ID (id <= known_max, overlap 0.40) and id == known_max with overlap 0.10-0.16. Further
+  option: A8_LOCKED_DETECT_HZ=5 (frees more HAT time for NanoTrack).
+- **5 Hz test (A8_LOCKED_DETECT_HZ=5 in onboard.env, backup onboard.env.before_5hz_20261117; 21:06-21:08):**
+  LOCKED 27.7 fps, NanoTrack 29.7 ms, HAT 50-61 % (a bit better than 10 Hz) BUT lock worse: 7 losses
+  (10 Hz: 3), 12 "target not seen", COAST 27 (12), identity changed 13 (5), re-attach waits 11 (5): sparser
+  detections -> more OC-SORT ID churn. Recommendation: back to 10 Hz (default).
+
+## 2026-11-17 (00:15): FC over Ethernet to the Pi through a switch; v1.1.7 (late-FC fix + network panel)
+
+- Aeromind6X on the Pi via a switch: no FC data because the Pi's FC link was `fc_mode serial` (agent only
+  on /dev/ttyAMA0). Network was fine (FC 192.168.1.10 0.3 ms, A8 192.168.144.25 reachable, Pi has
+  192.168.1.50 only from the manual `ip addr add`, NOT permanent). Set fc_mode `both` in
+  /data/.config/as2/pi_launcher.json (backup .before_eth_20261116-184154) + `./aerixis restart`: 70 /fmu
+  topics, status, battery 25.39 V; format checks chose the new px4_msgs layouts.
+- v1.1.7 = late-FC fix (FormatProbe / platform GPS keep asking every 5 s after the 20 s fallback and switch
+  on a late answer; tests: unit test with a fake FC + platform live with a fake FC online after 25 s) +
+  onboard panel network section (`aerixis/onboard_tools/fc_network.py`, GET /api/fc_net: Pi interfaces,
+  FCs on Ethernet with MAVLink sysid and DDS target, ✓/✗ whether the Pi owns it; tests/rescue/
+  test_fc_network.py) + fc_mode default `both` shown as "Auto (Ethernet + UART)".
+- Quick image (2.5 min, platform recompiled inside v1.1.6 + px4_compat.py replaced, docker commit):
+  as2-rescue-onboard:pi5-v1.1.7-quick eec587b02066 (without the panel feature). Full Dockerfile build
+  restarted 00:15:38 with everything (the first one, started 00:11, was stopped by PID to include the
+  panel); compare both when done.
+- **Running on the Pi since 2026-11-17 ~00:20 (user: "recompile my 1.1.6 now with all fixes"):**
+  as2-rescue-onboard:pi5 = pi5-v1.1.7-quick2 bc3a5a19928f = quick image + onboard_tools fc_network.py /
+  onboard_web.py / onboard_links.py copied in (docker commit). pi5-prev = v1.1.6 (a9900b5a0132). Checked
+  (image check script, platform binary has the keep-asking code), drone disarmed before the switch,
+  recreated with `docker compose up -d --force-recreate onboard` in ~/AERIXIS_onboard_release/v1.1.6.
+  After start: version 1.1.7, all links running (gcs "PX4 uXRCE-DDS connected", camera up through the
+  switch), GPS/failsafe formats = new px4_msgs, /api/fc_net: FC 192.168.1.10 sys 1 DDS -> 192.168.1.50 ✓,
+  panel shows "Auto (Ethernet + UART)". To be replaced by the full v1.1.7 build when it is checked.
+- Camera lag 00:35: NOT heat (Pi 47-49 °C, 2.4 GHz, not throttled) but CPU starvation by the full v1.1.7
+  build on the same Pi (load 22-26, 99 % busy, 0 % idle): tracker 10-18 fps (needs 19), tracker got 0.42
+  cores, NanoTrack on HAT 45 ms. Underlying (also idle): detector back to back -> 18-25 fps; fix =
+  detector rate limit while LOCKED (not done yet). Panel CPU bar drew "Other" in light grey like the empty
+  track -> looked half free; now amber "Other programs (not AERIXIS)" + "⚠ slows the camera" + a Free
+  line (onboard_web.py; hot-copied into the running container, web link restarted; the full build started
+  00:15 does NOT contain it).
+- 00:40 user: stop the full build (it added nothing the Pi lacked). Stopped by PID (BUILD_EXIT=130). After:
+  CPU 54 % busy / 45 % idle, tracker 24.2 fps (was 10-18), detector 21 ms (was 39), Pi 44 °C.
+  NEXT full build must include everything: v1.1.7 code + network panel + CPU-bar fix (+ detector rate
+  limit if done), at a time the camera is not in use. The CPU-bar fix lives only in the running
+  container until then (lost on container recreate).
+
+## 2026-11-16 (late): Aeromind6X battery showed "-.-- V" in QGC — two drivers on battery 1
+
+- Power module is digital: INA228 on I2C bus 1 (0x40), SENS_EN_INA228 1, INA228_SHUNT 0.0005, started by
+  the board script as battery 1 (`ina228 -X -b 1 -t 1`). It reads correctly (25.90 V 6S, 0 com errors).
+  FC rails fine (5 V 4.91, brick valid). Battery check passes; arming blocked only by position estimate
+  (indoors), no RC (warning) and one "system" item (text only in QGC).
+- PX4's analog `battery_status` driver ALSO publishes battery 1 (POWER1 analog pins, -0.17 V, not
+  connected). PX4's MAVLink BATTERY_STATUS stream sends every instance, both as id 0 -> QGC alternated and
+  showed "-.-- V". No parameter separates them (same BAT1_* and source).
+- Fix (user plugged the FC SD card into the laptop): created `etc/extras.txt` on its FAT partition with
+  `battery_status stop` (runs at the end of every PX4 boot). Undo: delete the file. Not yet verified on the
+  FC (needs the card back in + reboot). The card is an old Raspberry Pi OS card: partition 1 (BOOTFS) =
+  PX4's FAT, partition 2 = leftover Debian rootfs.
+- Voltage "calibration": none for a digital module (QGC's voltage divider / amps per volt are analog only);
+  current is scaled with INA228_SHUNT if a clamp meter disagrees. BAT1_V_CHARGED is 4.4 V (LiHV) — confirm.
+
+## 2026-11-16 (night): one AERIXIS build for any PX4 firmware (message translation + format check)
+
+User: keep the new FC firmware (PX4 main f31e1c4277) but do not drop the old messages; AERIXIS must adapt
+to whatever firmware the FC runs. Done in source (laptop build + live test below; Pi image not rebuilt):
+
+- **px4_msgs** = PX4 f31e1c4277 msg/ + msg/versioned/ + srv/ (as PX4 Tools/copy_to_ros_ws.sh); see
+  `px4_msgs/PX4_SOURCE.txt`. Old set backed up: ~/AERIXIS_backups/code_backups/2026-11-16/px4_msgs_release1.16_392e831.tgz.
+- **px4_msgs_old** (new package, PX4's): older versions of versioned messages (VehicleStatusV0,
+  VehicleLocalPositionV0, BatteryStatusV0, ...) + AERIXIS additions **SensorGpsV116, FailsafeFlagsV116**
+  (PX4 v1.16 layouts of two non-versioned messages). Its typesupport is renamed to px4_msgs::msg::X_ on
+  the wire, so DDS matches the FC.
+- **translation_node** (new package, PX4's): converts versioned topics between versions automatically
+  (FC v1.16 vehicle_local_position <-> our vehicle_local_position_v1 ...); idle when versions match.
+  Started next to the XRCE agent by onboard_links.cmd_fc (all fc_modes, killed with the link), by
+  sitl_onboard.sh (one per /droneN namespace) and sitl_mission_test.sh. Pi image: Dockerfile copies both
+  packages and builds them. Older launch/*.sh helper scripts do not start it.
+- **Topic names from MESSAGE_VERSION** (px4_compat.topic / px4_compat::topicName<T>): fc_guardian,
+  guardian.launch.py, fc_health_node, gateway (px4_status_topic is now a base name; it appends _v<N>),
+  onboard_links, pixhawk platform battery. No hard-coded `_v1` left in AERIXIS code.
+- **Non-versioned topics: PX4 format check.** `px4_compat.FormatProbe` / C++ `startGpsFormatCheck` send
+  /fmu/in/message_format_request and compare PX4's FNV-1a field hash with ours (hash of the installed .msg
+  file; verified equal to the real FC on 9 topics). Subscribe with the matching layout (newest, else
+  PX4 v1.16); no match/no answer in 20 s -> fallback: platform GPS from vehicle_global_position,
+  fc_health GPS from its MAVLink tap and no fault list, runtime without failsafe flags. fc/health JSON
+  now has `px4_formats` (what was chosen per topic).
+- **Kill switch fixed:** ownKillSwitch published /fmu/in/manual_control_switches, which no PX4 version
+  bridges over uXRCE-DDS (never reached the FC). Now VehicleCommand ARM_DISARM param1 0, param2 21196
+  (forced disarm).
+- BatteryStatus v1 dropped `serial_number` (platform now sends an empty serial).
+- Tests: as2_rescue_runtime/test/test_px4_compat.py (6, incl. hash values the real FC reported).
+  Suites: runtime 260, gateway 25, mission manager 20, planner 92, platform control ownership 17, all pass.
+  Run them on their own ROS_DOMAIN_ID while a real FC agent runs (the FC's live /fmu topics otherwise
+  mix into the guardian node tests); gateway needs PYTHONNOUSERSITE=1; the platform test needs
+  ROS_LOCALHOST_ONLY=1 ROS_DOMAIN_ID=211 AS2_PIXHAWK_TEST_EXECUTABLE=install/.../as2_platform_pixhawk_node.
+- **Live, new FC (PX4 main) over laptop Ethernet:** hash of 9 topics = FC's; platform chose px4_msgs
+  SensorGps in 1 s; battery_status_v1 and IMU arrive; fc_health chose px4_msgs SensorGps/FailsafeFlags,
+  status + fault list decoded; 0 vehicle_command sent; translation node idle (versions match).
+- **Live, PX4 v1.16.1 SIH SITL (/drone0, same agent):** translation node turns vehicle_local_position
+  (v0, 98 Hz) into vehicle_local_position_v1 (98 Hz, valid data) and battery_status v0 -> v1 (16.2 V);
+  vehicle_status is v1 on both. Platform chose "PX4 v1.16 SensorGps (px4_msgs_old)" (3edf4ec9), GPS 3D
+  fix 10 sats; fc_health chose SensorGpsV116 + FailsafeFlagsV116. Same build, no setting changed.
+- Gotcha: two PX4 clients on one agent need different UXRCE_DDS_KEY (SITL instance 0 = key 1 = the real
+  FC: "timeout during time synchronization"); the SITL test ran as instance 3.
+- **v1.1.6 built natively on the Pi** (10.150.64.84; 57 min first build, 14 min cached rebuild after a fix):
+  image sha256:a9900b5a0132, release ~/AERIXIS_onboard_release/v1.1.6 (`latest`), checksum OK. Image
+  check passed (15 packages, translation node at the path onboard_links uses, hashes = FC, HAT models,
+  HailoRT 4.24.0, no tests) and the Ethernet FC-link command was run inside the image.
+  Bug found by that check and fixed: cmd_fc serial/udp built `setup && ( translation ) &`, which put the
+  setup in the background and started the agent without LD_LIBRARY_PATH -> `foreground()` helper.
+  **Installed 2026-11-16 ~23:55** (user's sudo): pi5 = v1.1.6 (a9900b5a0132), pi5-prev = v1.1.5; drone0
+  settings carried over; FC link = agent + translation_node running, no library errors; YOLO26n on the
+  HAT. With no FC on the Pi, the format checks timed out (20 s) -> fallbacks (platform GPS from
+  vehicle_global_position, no failsafe flags). WEAKNESS: the fallback is kept until restart even if
+  the FC connects later -> should keep asking and switch on the answer (needs core rebuild).
+  Still open: Pi Ethernet link to the FC (fc_mode udp, eth0
+  192.168.1.50 permanent), laptop netplan still 192.168.1.10, nothing committed.
+
+## 2026-11-16 (evening): new FC = Arkin Labs Aeromind6X; PX4 reflashed; first Ethernet contact with the Pi
+
+- New FC: Arkin Labs **Aeromind6X** (STM32H743, board ID 1850, bootloader protocol 5, 1 966 080 B flash).
+  USB: bootloader shows as `1209:5741 "Aeromind6X"`; PX4 shows as `3185:073a "Aeromind FMU v6X.x"`.
+- On the Pi Ethernet (21:01) it ran PX4: IP **192.168.1.10**, MAVLink broadcast to 192.168.1.255:14550
+  (sys 1, quad, disarmed), and ARPs for **192.168.1.50** (its companion/agent address). Link dropped at
+  21:03:38 (power/plug). The Pi got 192.168.1.50/24 on eth0 by hand (not persistent; the netplan file
+  60-aerixis-camera.yaml has 192.168.144.20 + 192.168.10.20 only). AERIXIS still has fc_mode serial
+  (pi_launcher.json) -> must become udp (agent udp4 8888) for Ethernet.
+- Afterwards on the laptop the FC stayed in its bootloader (no PX4 start after a clean replug). Flashed
+  Arkin's `arkin_aeromind6x_default_v1.16.1.px4` (~/Downloads/v16.1_PX4-Aeromind_6x-.../) with PX4
+  v1.16.1 `Tools/px_uploader.py` on the user's OK: erase/program/verify OK in 15.6 s, PX4 starts, QGC
+  opens it. Parameters not yet checked after the flash.
+- 21:44: on the user's request flashed `~/Downloads/arkin_aeromind6x_default.px4` (downloaded 21:40; board
+  1850, "Arkin Aeromind6X", commit f31e1c4277, built 2026-09-25, reports version v0.0.0 = untagged).
+  PX4 boots, full MAVLink on USB (sys 1, disarmed). Its parameter set is PX4 **1.17-era / main**, not
+  1.16.2 (new: UXRCE_DDS_NS_IDX, UXRCE_DDS_FLCTRL, EKF2_GPS_MODE, SENS_BAR_AUTOCAL, MAV_S_MODE; many
+  FW_LND_* / FW_T_* removed). AERIXIS v1.1.5 is built against px4_msgs release/1.16 -> DDS topics may not
+  match; either reflash Arkin v1.16.1 or rebuild the image with matching px4_msgs.
+- User chose to KEEP it. Commit f31e1c4277 = upstream PX4 main 2026-02-03 ("boards: Add board support for
+  Arkin Labs A2M6X board"), 439 commits past v1.17.0 (1.18-dev). FC params kept after the flash
+  (SYS_AUTOSTART 4001); UXRCE_DDS_CFG 1000, AG_IP 192.168.1.50, PRT 8888, DOM_ID 0, MAV_2_CONFIG 1000.
+- **Laptop <-> FC XRCE-DDS over Ethernet works (21:52):** laptop enp7s0 had 192.168.1.10 from netplan
+  (same as the FC!) -> moved to 192.168.1.50 by hand (temporary; /etc/netplan/01-network-manager-all.yaml
+  still says .10). Agent: `LD_LIBRARY_PATH=install/px4_microxrce_agent/lib:/opt/ros/humble/lib
+  install/px4_microxrce_agent/bin/MicroXRCEAgent udp4 -p 8888` (the bin is not on PATH after sourcing).
+  Live with AERIXIS px4_msgs (release/1.16, 392e831): OK = vehicle_odometry, vehicle_status_v1,
+  sensor_combined, vehicle_control_mode, timesync_status, vehicle_land_detected (+ in: vehicle_command,
+  trajectory_setpoint, offboard_control_mode, vehicle_visual_odometry). BROKEN = vehicle_local_position
+  and battery_status (now `_v1`; AERIXIS uses the old names), failsafe_flags (payload size error, fields
+  changed), vehicle_gps_position (fields changed; no GPS indoors), fmu/in/manual_control_switches (not
+  bridged). Fix: px4_msgs from PX4 f31e1c4277 + the two topic names + FailsafeFlags field rename
+  (local_position_accuracy_low -> position_accuracy_low), then rebuild core and the Pi image.
+
+## 2026-11-16: onboard v1.1.5 built on the Pi 5; Pi kernel auto-update broke the AI HAT driver
+
+- **Installed 2026-11-16 20:36** (user ran `install.sh` with sudo): `pi5` = v1.1.5 (5b704ba236dc),
+  `pi5-prev` = v1.1.4 (690acfd5c7c8); `onboard.env` (drone0, system ID 1) carried over from the v1.1.4
+  folder. The camera-lock fixes are now in the image (the hot patches went away with the old container).
+  Before the install the AI HAT driver was rebuilt for kernel 6.8.0-1068 (headers installed, `make
+  install`, `modprobe hailo_pci`): `/dev/hailo0` back (major 510), `hailo_pci` in modules.dep so it
+  loads at boot. Vision status: person-yolo26n-hailo8l-640x640 on the HAT, NanoTrack auto (HAT).
+  fc, guardian, as2, manager and web running. The camera service restarts because the A8 does not
+  answer: Pi `eth0` has no link (camera cable/power not connected on the bench), not a v1.1.5 fault.
+  Pi images (keep the last 3; v1.1.0 deleted 2026-11-16, disk 65 % -> 61 %): pi5 = pi5-v1.1.5,
+  pi5-prev = pi5-v1.1.4, pi5-v1.1.1.
+- **Pi kernel held (2026-11-16):** `apt-mark hold linux-image-raspi linux-image-6.8.0-1068-raspi
+  linux-modules-6.8.0-1068-raspi`; a simulated dist-upgrade installs no kernel package. Other updates
+  still run. Kernel security fixes stop until `apt-mark unhold` of the same three; after any kernel
+  change rebuild the Hailo driver (headers, `/opt/hailo-src/hailort-drivers/linux/pcie` make all/install).
+
+- **v1.1.5** = v1.1.4 + the three camera-lock fixes of 2026-11-14 (late) + the HailoRT `activate()`
+  fix. Tests: tracker 110, planner/runtime/mission manager 366, all pass. Built natively on the Pi
+  (`~/aerixis_build`, 21 min with the v1.1.4 build cache): `as2-rescue-onboard:pi5-v1.1.5`
+  sha256:5b704ba236dc. Image checks passed on the Pi. Release folder
+  `~/AERIXIS_onboard_release/v1.1.5` (`latest`), made with `make_onboard_release.sh --from
+  pi@10.55.224.84`. Installed the same evening (see above).
+- The source copy for the build is now directly in `~/aerixis_build` on the Pi (the rsync with
+  --delete removed the older `~/aerixis_build/aerostack2/` copy and `build_v1.1.4.log`).
+- **Pi address changed** with the network: now 10.55.224.84 (was 10.209.175.84).
+- **AI HAT without driver since 2026-11-15 16:28:** Ubuntu's unattended upgrades moved the Pi kernel
+  6.8.0-1065 -> 6.8.0-1068; the Hailo PCIe driver was built for 1065 only, so `/dev/hailo0` is missing
+  and detection falls back to the CPU. Fix: kernel headers for the running kernel, rebuild
+  `/opt/hailo-src/hailort-drivers/linux/pcie` (make all / make install), `modprobe hailo_pci`.
+  To stop it recurring: hold the kernel packages or turn off automatic kernel updates on the Pi.
+- **FC USB:** the v6XRT flight controller's USB was found faulty on 2026-11-15 (garbled at every
+  plug-in, "EMI" drops on several cables and computers, also in its bootloader; not AERIXIS, also
+  with v1.1.1). The user has since changed the FC.
+
+## 2026-11-14 (late): camera lock dropped the person on the real A8 — 3 bugs fixed, checked live on the Pi
+
+Symptom: with YOLO26n on the HAT the lock flipped LOCKED/COAST and dropped the person within ~1 s
+(log: "target left the frame" with NanoTrack still at 0.91, then "identity in doubt for 1.5 s").
+Found from the live tracker log on the Pi (hybrid_tracker.log), fixed, then hot-patched into the running
+container and watched on the real camera.
+
+1. **Close person counted as "leaving the frame"** (`dual_tracking.py` `_at_edge`): any box touching a
+   border was "at the edge". A close person (head in the picture, legs cut off at the bottom, box 307-360
+   px of 360) stopped the gimbal after 0.3 s without a detection and was released after 1 s. Now only an
+   axis on which the box is small (< `big_box` 60 % of the frame) can be an exit, and "target left the
+   frame" is released only when NanoTrack has lost it too (`_tracking_well`).
+2. **New OC-SORT ID for the same person released the lock** (`dual_tracking.py` `_on_result`): the HAT
+   detector score swings around 0.5 for a moving/close person and the box size jumps, so OC-SORT kept
+   giving the same person new IDs (1->2->6->8 in 30 s); waiting for three matching detections took over
+   1.5 s and released the lock. A track born after ours was last confirmed (`known_max_id`), alone, on
+   NanoTrack's still-confident box (IoU >= 0.5) now re-attaches at once; an older ID (a neighbour) still
+   needs three.
+3. **Close person rejected as "too wide"** (`detector_models.py` decode): person boxes need height/width
+   >= 0.85; a person cut off at the top and bottom (shoulders and arms) scored 0.67-0.70 but was thrown
+   away (`aspect_rejected=1`), so the lock got no confirmation for 4 s. A box cut by the border has an
+   unreliable aspect: cut top/bottom skips the minimum check, cut left/right skips the maximum.
+- Tests: 8 new (`test_dual_reliability.py`, `test_aerixis_port.py`); each fails on the old code. Tracker
+  suite 110 passed.
+- **Live result (Pi 5 + A8, 2 min, one person moving close and far):** before: 4-6 releases per minute;
+  after: 0 releases, LOCKED in 83 of 84 status lines, 4 OC-SORT ID changes re-attached at once, 0 errors,
+  0 aspect rejects. HAT detector still starts with the `activate()` change (shared VDevice).
+- **Not permanent yet:** hot-patched files in the running container (originals saved as `*.orig`
+  next to them). Survives `docker restart`, reboot and `./aerixis stop/start`; lost on `./aerixis restart`
+  or a reinstall (container recreated). Needs image v1.1.5.
+- **Open (performance):** live 18-25 fps, not 30. The detector loop runs back to back (HAT 90-100 %), so
+  NanoTrack on the HAT waits: 33-37 ms live vs 12 ms on the bench (60+ fps whenever the detector is idle).
+  `--skip` is logged but ignored ("latest-frame scheduler"). Fix: limit the detector rate while LOCKED.
+
+## 2026-11-14 (night): full software check of the installed v1.1.4 on the Pi (no FC, radio or camera plugged)
+
+- **Pi:** 38.9 C idle, no throttling, 5.13 V supply, 13 GB RAM free, disk 72 % (Docker: 19 GB old images + 12 GB build
+  cache reclaimable, not deleted). /dev/hailo0, /dev/ttyAMA0 present; eth0 waits for the camera cable
+  (netplan 60-aerixis-camera.yaml present, not readable without sudo).
+- **Onboard software:** all 22 processes up (PX4 bridge, estimator, controller, 4 behaviours, rescue runtime, route,
+  payload, swarm, geolocator, surface, fc_health, track_logger, 2 rate gates, guardian, mission manager, panel); no
+  errors since boot (the 7 "exit code -2" lines are the clean SIGINT at the 21:49 reboot); only the camera link
+  restarts (A8 not connected). Mission manager port 8790 open, tree runner registry OK, panel HTTP 200 in 0.15 s.
+- **AI HAT, measured on the real Hailo-8L:** chip only (hailortcli benchmark): YOLO26n 66.8 fps, nano_search 298.7,
+  nano_template 656, nano_post ~13,400. With the tracker's CPU work around each call, one shared scheduled VDevice:
+  detection 23.7 ms (p90 25.5), NanoTrack follow step 12.2 ms (p90 19.9; was 36-65 ms on the CPU), tracked frame with
+  detection every 4th frame 12.7 ms median (p90 39 ms on detection frames) -> the HAT side allows ~78 fps; detection
+  every frame ~26 fps. Video decoding and the camera's own rate are not measured (no camera).
+- **Fixed in source (next image):** `detector_models.HailoDetector` no longer calls the deprecated `activate()` on a
+  shared, scheduled VDevice (HailoRT warned; later versions refuse it). Tracker tests 101 pass; re-measured on the Pi
+  with the fix mounted in: same speeds, warning gone.
+
+## 2026-11-14 (evening): onboard v1.1.4 built on the Pi 5, release folder
+
+- **Fixes in v1.1.4:** lane ends 1 m inside the area edge (planner); detection starts on the Hailo HAT
+  with the operator's YOLO26n when a HAT is fitted and no model was chosen by hand
+  (`model_library.default_model`, `HAT_MODEL`); a HAT model whose HAT does not answer falls back to the
+  CPU model with a note (`active_launch`); saving the board no longer stores a model (`set_board`); new
+  `vision` command (entrypoint, `model_library.py status|hat|cpu|auto`); image ignore list fixed for the
+  feature-folder paths (tests/results were copied in). Tests: tracker 101 (8 new), all others unchanged.
+- **Build:** the laptop cross-build (QEMU) took 3.5 h for HailoRT alone and then died on a network drop
+  (pybind11 download), keeping nothing. Dockerfile: HailoRT now in separate cached steps with retried
+  downloads. Built natively on the Pi 5 instead (`~/aerixis_build` on the Pi, separate from the running
+  setup): 62 min, `as2-rescue-onboard:pi5-v1.1.4` sha256:690acfd5c7c8. The Pi throttled at 85.6 C during
+  the AS2 compile (needs better airflow).
+- **Checked on the Pi:** 11 packages, 118 BT node types, XRCE agent, lane-edge fix, HailoRT 4.24.0 +
+  tracker Python, YOLO26n + NanoTrack HEFs, onboard service; with /dev/hailo0 passed in: HAT answers
+  (Hailo-8L, fw 4.24.0) and the YOLO26n model is chosen automatically.
+- **Release folder:** `~/AERIXIS_onboard_release/v1.1.4` (+ `latest`): image tar.gz (859 MB) + sha256,
+  `install.sh`, `aerixis`, `copy_to_pi.sh`, compose, README, RELEASE_NOTES. Made by
+  `tools/make_onboard_release.sh --from pi@<pi>` (takes the image from the Pi that built it).
+  **Installed on the drone 2026-11-14 ~21:55** with install.sh (image 690acfd5c7c8 = pi5, rollback pi5-prev = v1.1.1
+  d4940554eff3). After install: guardian, AS2, manager, panel running; FC, radio, camera not connected (bench).
+  Then `./aerixis vision hat` (active model person-yolo26n-hailo8l-640x640, detector on the HAT) and a reboot:
+  uart0 on, serial console removed, /dev/ttyAMA0 present; v1.1.4 came back by itself with the YOLO26n choice kept.
+
+## 2026-11-14: AERIXIS core guide (PDF)
+
+- `docs/AERIXIS_CORE_GUIDE.pdf` (31 A4 pages): the whole system, every folder of `~/aerostack2` and why it exists,
+  the 16 AeroStack2 packages, every AERIXIS change inside AeroStack2 (compared file by file with upstream 19c39730),
+  each AERIXIS package and its key files, the two workspaces, launch/docker/deploy, what runs on a drone, one mission
+  from map to motors, ROS topics and services, a debugging method, log locations, commands, error message to source
+  line, the 13 Nov lane-edge bug as a worked example, tests, where to change what, and an appendix of every AERIXIS
+  file. Source: `docs/guide_src/guide.html`; rebuild with `python3 docs/guide_src/build_guide.py` (the appendix is
+  generated from the code; printing uses the installed Chrome).
+
+## 2026-11-13 (night, later): lane ends kept inside the area edge
+
+- Planner fix (`aerixis/mission_planning/as2_rescue_planner/as2_rescue_planner/coverage.py`, copied to the GCS with
+  `tools/sync_planner.sh`, version 3cd1362f2fb1): lane ends now stay `EDGE_MARGIN_M` = 1 m inside the area edge (at most
+  a quarter of a short lane), and a lane cut by a hole or no-fly zone ends at its last point inside the area (it used to
+  end up to 2 m inside the hole). Cause: ends exactly on the edge were rounded 0.09 mm outside; the drone stopped 9 cm
+  past a lane end and the onboard route check refused the leg along the edge ("Route refused: Requested transit crosses
+  outside/excluded area"). Applies to every area, not only "around the drones".
+- Tests: 2 new planner tests (the failing SIH geometry with rounding and a 0.5 m overshoot; lanes stop before a hole;
+  the first fails without the margin); one test updated for the inset. Planner 92, mission manager 20, runtime 253
+  (+ the known LoRa mesh test), avoidance 30, GCS 42 pass. Rescue workspace rebuilt. No Pi rebuild needed: plans are
+  made on the GCS.
+- SIH flight from GUI 3 after the fix: the edge leg was approved and flown (no route refusal). The flights still ended
+  FAILURE for another reason: "Aircraft left the approved leg corridor": after the simulator restart the simulated
+  drone drifts 3-4 m north-east of its lines (the first flight of the day stayed within 0.9 m). Not investigated yet.
+
+## 2026-11-13 (late night): GUI 3 Upload and start + flight controls
+
+- GUI 3 **Upload and start** (`src/pages/Upload.jsx`): per drone tree source (planned / XML file), progress steps,
+  package confirmation, Upload and validate, Start, Cancel, Reconcile, tree outline; Upload all / Start all with the
+  "cannot start" list. Same /api/fleet/command calls and rules as GUI 1. Plan's "Review in Upload" now stays in GUI 3.
+- GUI 3 **flight controls** in the menu on every page (`src/FlightControls.jsx`): Safety SAFE/READY, AI avoidance,
+  flight mode, RTL, Land, Arm all, Disarm all, Disarm (same server calls as GUI 1's flightctl.js).
+- Tested (SIH): plan -> upload -> validated -> Safety READY -> Start -> Operations showed the flight in 3D -> landed.
+  The onboard mission ended FAILURE: "SurveyWaypoint failed: Route refused: Requested transit crosses outside/excluded
+  area" with an "around the drones" 50 m area (lane ends lie on the area edge). Planner/onboard geometry issue, not
+  GUI 3 (GUI 1 sends the same request); not fixed yet. drone0 now has hold_lockout: Reconcile on the ground first.
+
+## 2026-11-13 (night): GUI 3 Plan page; GUI 3 simulation link fixed
+
+- GUI 3 **Plan mission** (`frontend/gui3/src/pages/Plan.jsx`, `src/plan/PlanMap.jsx`, `src/plan/Builder.jsx`): every
+  mission (8 built-in + saved ones), New mission / Edit / Copy / Delete (builder ported to React), search area from
+  a KML file, drawn on the map, the simulator arena or "around the drones", conditions with accept, parameters,
+  emergency action, orbit / role / per-drone job choices (missions 6, 7, 8 plan by themselves), endurance per
+  aircraft, Plan and assign, results table. Stage: Leaflet map (satellite, drawing) or **3D view** (area outline,
+  lanes drawn once, stations, people, drones); URL `#plan` / `#plan/3d`.
+- No second copy of the mission logic: GUI 3 loads GUI 1's modules at run time (`src/gui1.js`: page-plan, missions,
+  areadraw, simarena, tree, mapview, core), uses the same saved settings (localStorage `as2gcs.*`) and writes the
+  trees where GUI 1's Upload reads them (sessionStorage `as2gcs.assigned`, same tab). GUI 1 change: page-plan.js
+  now also exports customMission, SELECTS, LOCAL_RADII, COMMON_REQ, PAYLOAD_REQ, MCOLOR (no behaviour change).
+- Fixed in GUI 3 Connect: the simulation link used UDP 14550 (PX4's own port: heartbeat but no drone answers); now
+  14555 like GUI 1, and it pairs and re-links by itself once the simulation is ready (never while in Field mode).
+- Tested (SIH, 1 drone): arena area, around-the-drones, an area drawn with the mouse, missions 3 and 5 planned,
+  mission 6 auto-planned, missions 7/8 choices shown; the GUI 3 plan appears in GUI 1 Upload; GUI 1 Plan still loads.
+  Not tested: uploading and flying a GUI 3 plan, several drones (roles and jobs with 2+ aircraft).
+
+## 2026-11-13 (evening): GUI 3 started (React + three.js, Hallmark)
+
+- New `~/aerixis_gcs/frontend/gui3/`: Vite 8 + React 19 + three.js 0.187 (@react-three/fiber, drei), served by
+  `backend/server.py` at **/gui3/** from `gui3/dist` only (`npm run build`; node_modules never shipped).
+- Styled with the Hallmark skill (installed to ~/.claude/skills/hallmark): theme **Console** (graphite, amber = a person,
+  blue = a drone), app-screen rules; fonts bundled offline (@fontsource Host Grotesk, Atkinson Hyperlegible Mono).
+  `sloplint --scope app`: clean.
+- Pages so far: **Operations** (3D arena: ground grid, the 50 simulated people, each drone at its reported position
+  with heading, altitude stalk, trail, name tag; fleet table; selected drone's readings) and **Connect** (link status,
+  open/close the UDP link, start/stop the simulator SIH or Gazebo, add simulated drones). Readiness, Plan, Upload,
+  Logs and Diagnosis link to GUI 1 until they are rebuilt. GUI 1 and GUI 2 unchanged apart from a "Try GUI 3 (3D)" link.
+- Tested against the SIH simulator: start, pair, link up, drone shown in 3D, selection and readings. Not tested yet:
+  a drone flying a mission in GUI 3 (motion), the native app window (WebKitGTK) showing GUI 3.
+- `tools/release.sh` builds GUI 3 before packaging.
+
+## 2026-11-13: folders reorganized, old BT GUI removed
+
+- **Ground station:** moved from `~/custom_gcs` (now in the Trash) to `~/aerixis_gcs`.
+  - `frontend/gui1` (menu on the left, `/`) and `frontend/gui2` (tabs on top, `/gui2/`), sharing
+    `frontend/shared`.
+  - `backend/` (web server + API, missions, Copilot, simulator control, planner).
+  - `as2_link/` (`mavlink_bridge.py`, split out of server.py; fleet / radio_rpc / radio_codec /
+    onboard_discovery).
+  - `simulation/`, `installer/`, `tools/`, `tests/`.
+  - `flight_logs/` (was flight_analysis + fc_usb_profiles).
+  - `legacy/` (unused leftovers kept on request).
+  - Rover documents moved to `~/Documents/rover_from_custom_gcs`.
+- **Old BT GUI removed** (Trash): `classic.html`, `web/js`, `web/css`, the old Leaflet/three copies,
+  `bt_execution.py`; endpoints `/api/tree/run`, `/api/command`, `/api/mission`, `/api/mission/stop`,
+  `/api/ros/nodes`, `/api/bt/logs` and their bridge methods.
+- **AERIXIS core by feature** (package / node / topic / service names unchanged):
+  - `aerixis/{drone_link, flight_controller, mission_planning, mission_manager, rescue_actions,
+    camera_tracking, collision_avoidance, onboard_tools}`, `framework/` (upstream AeroStack2);
+  - all start/stop scripts in `launch/`; `deploy/`, `tests/`, `tools/`, `legacy/`;
+  - `rescue_ws/src` now links to the feature folders; `docker/` stays (the Pi uses that path).
+  - The main workspace's installed links were retargeted (636), so no full rebuild was needed;
+    `tools/build_core.sh` builds both workspaces (one-time `--cmake-clean-cache`).
+  - The Pi Dockerfile copies from the new folders into the same image paths.
+- 110 old `*.before_*` backup copies moved to the Trash. Full backup of both projects first:
+  `~/AERIXIS_backups/` (430 MB).
+- **Checked after the move:**
+  - tests: planner 90, mission manager 20, runtime 253 (+ the known LoRa test), gateway 25,
+    avoidance 30, tracker 15, GCS 42;
+  - both GUIs served, old GUI 404;
+  - light simulator from the new folders: drone CONNECTED, orbit mission with no KML SUCCESS (4 min 55 s);
+  - .deb / .exe / archive rebuilt; the unpacked .deb serves both GUIs.
+- **Not done:** Pi image rebuild with the new Dockerfile paths (paths checked, image not built).
+
+## 2026-11-12 (end): native app window; Windows .exe built
+
+- The GCS opens as a desktop application, not a browser tab: `aerixis_gcs/gcs_window.py`, pywebview
+  over GTK/WebKit2GTK or WebView2. The HTML/CSS/JS is unchanged.
+- **Tested on Linux:** the window loads the full GCS; closing it stops its server.
+- **Built:**
+  - `AERIXIS-Mission-Control-Setup-1.2.0.exe` (12 MB, NSIS 3.08, no warnings);
+  - `aerixis-gcs_1.2.0_all.deb` (2.4 MB).
+- **Not tested:** the .exe on a Windows PC; code signing.
+
+## 2026-11-12 (late night): .deb + Windows .exe with setup wizards
+
+- **.deb** (2.2 MB) with a Tk setup wizard on first start (components offered only when this
+  computer can run them, desktop icon, start at login).
+- **Windows .exe:** NSIS wizard, bundled Python 3.11.9, simulators greyed out "needs Linux". The build
+  is scripted, but the .exe is not built yet because makensis is not installed.
+- **Tested in a sandbox home:**
+  - unpacked .deb program on system Python with the bundled pymavlink;
+  - SIH simulation started from it, drone CONNECTED;
+  - QGC port heartbeat + GPS 3D fix;
+  - orbit mission flying.
+- **Bug fixed:** the bundled pymavlink subset on PYTHONPATH broke the simulated drones' gateway;
+  `AERIXIS_PYLIB` is now read by server.py only.
+- **Not done:**
+  - real `sudo apt install` of the .deb;
+  - running the .exe on Windows;
+  - Copilot download path;
+  - simulator on Windows (WSL2) and a simulator package for computers without the AERIXIS core.
+
+## 2026-11-12 (night): GCS 1.2.0 installer, optional components
+
+- `aerixis_gcs/components.py` + `/api/features` + `/api/components`. Simulator / Copilot APIs are
+  refused when the part is not installed or is switched off.
+- Web app: Simulation mode, the chat button and the Copilot's simulation steps follow the switches.
+  Settings → Components dialog. Checked in the browser: all off, then all on.
+- `installer/aerixis-setup.sh` (install / add / remove / status / uninstall, user or system install,
+  menu entry, login service).
+- `tools/build_release.sh` (2.5 MB archive, secret check).
+- Sandbox test on this laptop: install, run, remove/add, uninstall. GCS tests: 42.
+- **Not done:**
+  - Copilot download path untried (no download done);
+  - simulator package (the simulators need an existing AERIXIS core + PX4 build);
+  - Windows installer (WSL2 for the simulators);
+  - a `.deb` / AppImage;
+  - Pi image unchanged.
+
+## 2026-11-12 (evening): light simulator (PX4 SIH) beside Gazebo
+
+- **Engine choice:**
+  - `launch/sim.sh start N --arena --engine sih|gazebo`;
+  - `prepare_arena.py --engine` (stored in `sim_info.json`);
+  - `px4_env.sh` / `arena_px4.sh` / `add_px4.sh` start PX4 airframe 10040 `sihsim_quadx` with no
+    Gazebo, each drone at its own spawn point (`PX4_HOME_LAT/LON` = arena centre + spawn offset);
+  - `sitl_onboard.sh` passes no Gazebo pose to the simulated A8 (it calibrates the arena from the
+    estimated pose on the ground);
+  - `px4-rc.as2` sets the Gazebo home only for Gazebo.
+- **GCS:** `sim_control.engines()` detects what is installed; `/api/sim/start {engine}`; the Connect
+  page has a Simulator selector (Light is the default), and 3D-only buttons are hidden for Light.
+  The chat model is not unloaded for SIH (no GPU needed).
+- **Measured on this laptop (1 drone):**
+  - PX4 SIH used about 13 % of one core, 0 % GPU (the 3.6 GB in use is the chat model);
+  - PX4 was ready about 2 s after launch.
+  - QGC port 14550: heartbeat (PX4, quadrotor), parameter read (SIH_LOC_LAT0), GPS 3D fix with 10
+    satellites, attitude.
+- **SITL with SIH:** orbit mission with no KML (Copilot "make only a drone orbit mission" flow):
+  take-off, person found, orbit at 8–12 m (set 10 m), SUCCESS in 4 min 17 s. Height ±1.5 m:
+  AERIXIS controller gains are for the Gazebo x500, not tuned for the SIH quad.
+- **Not done:**
+  - Windows (needs WSL2 or Docker);
+  - installer components / feature switches;
+  - multi-drone SIH not flown yet (scripts support 1–4);
+  - SIH on the real flight controller not tried.
+
+## 2026-11-12: Copilot fixed and redesigned, missions without a KML, Arm all, Diagnosis, code map
+
+- **Copilot disconnects: found and fixed.** The chat model (llama-server) failed to load with
+  `ErrorOutOfDeviceMemory` whenever Gazebo held the GPU memory. It now starts with every layer on the
+  GPU when there is room, with part of the layers when there is less, and on the CPU otherwise. If
+  the model process dies mid-chat, it restarts once by itself (`llm_planner.py`).
+- **Copilot retuned for AERIXIS only:**
+  - acts on what the operator says and asks nothing unprompted (defaults are used and listed);
+  - answers in the operator's language;
+  - the canned example replies are gone from the prompt.
+  - New steps: `around_drones`, `arm`, `disarm`, and opening the Diagnosis page.
+  - Tests: 34 GCS tests pass, including 9 new ones.
+- **Chat panel redesigned** (`aiplanner.js`, `copilot.css`):
+  - closes on a click outside it or Esc;
+  - shows where the model runs (GPU / CPU);
+  - has a Retry button, typing dots, an unread dot, and quick chips.
+- **Missions without a KML:**
+  - Planner: `local_area` makes a square around the drones (`mission.local_area_kml`). A track
+    mission then holds a station instead of flying lanes.
+  - New `TrackTarget` ports: `distance_m` (kept at 5–40 m, with the approach speed) and `record`.
+  - The A8 tracker gains `MissionRecorder`: 960 px video to `/data/recordings`, stopped when the
+    person is lost or the track ends.
+  - The ports are written only when used.
+  - Plan page: "Around the drones (no KML)" plus the new options.
+  - Tests: planner 90 pass (3 new), runtime 253 pass (2 new), tracker recorder 4 pass.
+  - The behaviour-tree package was rebuilt here.
+- **Arm all / Disarm all** (menu): `/api/arm` sends MAV_CMD_COMPONENT_ARM_DISARM to the AERIXIS
+  core, the same path a mission uses. A pop-up names every drone that did not arm and why.
+- **Arm all bug found in SITL and fixed (onboard gateway):** a GCS arm ran Offboard + Arm inside
+  the gateway's single thread. For about 10 s the drone sent no heartbeat or telemetry ("link lost"
+  on every arm), and the answer came too late.
+  - Fix (`as2_mavlink_gateway/gateway_node.py`): arm and disarm run in a worker thread; the ACK is
+    queued and sent from the MAVLink loop; a repeat request gets IN_PROGRESS.
+  - Gateway tests: 25 pass (1 new).
+  - SITL after the fix:
+    - Arm all: armed in 2 s, heartbeat age 0.6 s throughout;
+    - Disarm all: accepted in 0.4 s;
+    - a refused arm shows the pop-up with the reason.
+  - Seen once in SITL: after a cancel and guardian RTL, the flight-controller bridge refused
+    Offboard ("leave Offboard before requesting it again") until the simulation restarted. The
+    pop-up now explains this case ("switch to Position or Hold, then arm again").
+  - This needs the Pi image too.
+- **"Root returned FAILURE" right after Start (operator report): found and fixed (Pixhawk bridge).**
+  - Cause: PX4 stays in OFFBOARD after a disarm (Arm test, cancel, mission end). The v1.1.2 bridge
+    then refused every new Offboard request ("leave Offboard before requesting it again"), so each
+    mission failed within 1.4 s and needed a reset.
+  - Fix (`aerixis/flight_controller/as2_platform_pixhawk/src/pixhawk_platform.cpp`): while disarmed, the bridge
+    starts a new session. While armed it still refuses to take over someone else's Offboard.
+  - Ownership tests: 17 pass (1 new).
+  - SITL: Arm all, then Disarm all (PX4 left in OFFBOARD), then an orbit mission with no KML: took
+    off and orbited the person at 9.7–9.8 m (set 10 m).
+  - The Pi image needs this.
+- **Copilot answers that looked like a demo, fixed:**
+  - Replies show mission titles and plain words, never internal ids.
+  - "Can you only plan / you can't run my software" gets the true answer, with the drones' state.
+  - No packages or delivery unless asked.
+  - Drone commands ("hold") and off-topic questions never make a mission.
+  - Results: evaluation 21/21; GCS tests 37.
+- **Orbit-only from the Copilot** ("make only a drone orbit mission"): area around the drone, then
+  Orbit person (station watch + OrbitTarget 10 m, 2 laps). Plan complete.
+- **Diagnosis page:** every problem the GCS can see, in plain words, with the fix and the technical
+  detail.
+- **Code map:** `docs/CODE_MAP.md`, covering nodes, topics, behaviour trees, GCS modules, and where
+  to change what.
+- **SITL check (1 drone):** the Copilot request "track a human continuously at 8 m distance and
+  record video" made the area around the drone and applied the plan. The tree (station + TrackTarget
+  `distance_m=8 record=1`) was VALIDATED onboard and flown in PX4 SITL:
+  - take-off to 15 m;
+  - first person seen during the climb;
+  - TrackTarget approached at 1 m/s from 36.6 m;
+  - stopped at 8.4–8.7 m from that person (ground truth) and held there;
+  - the operator's cancel then handed it to the FC guardian RTL.
+- **Not done:**
+  - Pi image (the new TrackTarget ports and the recorder need it);
+  - nothing committed;
+  - recording only exists on the real tracker (the simulated camera ignores `record`).
+
+## 2026-11-11: v1.1.3 — bug audit, 2.5 m separation, shared points one by one, automatic pass side
+
+Reports: `docs/BUG_AUDIT_2026-11-11.md` (every problem found, fixed and open) and
+`docs/AVOIDANCE_STAGE5.md` (what changed in the avoidance, the learning runs, results).
+
+- **Audit:** 452 automated tests pass (runtime 252, manager 20, planner 86, avoidance 30, tracker bridge
+  15, gateway 24, GCS 25); bridge ownership tests 16. No new failure from tests; the list in the audit
+  comes from the flight log, the FC bench work and code reading.
+- **Fixed:** a landing past its time limit is handed to PX4 LAND (FC guardian) instead of being
+  cancelled into a low hover (`engine.py`, `runtime_node.Driver.fc_land`).
+- **2.5 m** in the onboard profile, panel default, SITL, planner corridor and GCS Plan page. The gate and
+  the avoidance add GNSS error and radio delay on top (about 4.5 m kept with RTK over the base station,
+  7 m and more with ordinary GNSS). Return heights still step by at least 3 m; the avoidance's height
+  band now equals the gate's vertical rule (4 m).
+- **Avoidance** (`coordinate.py`): pass side = the shorter curve given where the other drone is; a queue
+  at a shared waypoint waits up to 30 s (10 s for wide separations) before ending the leg short; the
+  rule-based planner is the pilot at every separation (`avoidance_policy: auto`), the brain selectable.
+- **Planner:** lanes of two drones closer than the corridor are trimmed, not refused
+  (`corridor_trim_lanes`); the GCS's vendored planner copy is synced.
+- **Learning:** three new situation families (same waypoint, same goal, lanes too close). Planner
+  re-tune (cross-entropy) and two PPO runs of the brain (v5, v6) did NOT beat what was shipped: kept
+  `models/coordinated.json` and brain v4. Unseen-seed result of the planner at 2.5 m: 810 encounters,
+  0 collisions, 0 under 2.5 m, 810 finished, closest 2.87 m.
+- **Verified in PX4 SITL:** one drone only (geotag mission SUCCESS with all changes). **Not verified:**
+  two drones in PX4 SITL at 2.5 m; anything on the Pi; real aircraft.
+- Pi image `as2-rescue-onboard:pi5-v1.1.3` built on the laptop (not copied to the Pi; the Pi still runs v1.1.1).
+
+## 2026-11-07: all vision on the AI HAT, GCS redesign, mission completion pop-ups
+
+- **Detector on the HAT:** the operator's YOLO26n (640, person) is a built-in model
+  `tracker/models/person-yolo26n-hailo8l-640x640` (HEF from the 2026-11-05 conversion with 16-bit heads; AP50 0.495 vs
+  0.532 float on 128 held-out images — accepted by the operator; Hailo's level-4 AdaRound recipe ran on the CPU only and
+  would take days). Select it on the panel (Camera & AI) on the Pi.
+- **NanoTrack on the HAT:** split into three networks (template, search, post; the head's two-input correlation runs
+  on the CPU, 0.1 ms), compiled for Hailo-8L (`~/hailo_convert/nanotrack`: split_nanotrack.py, convert_nanotrack.py,
+  make_manifest.py; the search net needed `global_avgpool_reduction` on its 64x64 pool). Emulator vs float on 200
+  validation crop pairs: centre median 0.83 px (p99 4.6 px), score diff p99 0.0015 — passed. Installed in
+  `tracker/model/nano/hailo/` (+ nano_hailo.json, stream names checked with HailoRT 4.24 in the image).
+  Runtime `tracker/src/nano_hailo.py`: the detector worker opens the HAT once (HailoRT scheduler, NanoTrack priority 20)
+  and serves NanoTrack over a pipe; `A8_NANO_BACKEND` default `auto` (HAT when available, else OpenCV); a HAT error
+  switches back to OpenCV at the next lock. OC-SORT stays on the CPU (not a neural network, < 1 ms).
+  Tests: test_nano_hailo.py (float stand-in through the real pipe: boxes within 1 px of OpenCV TrackerNano), all
+  tracker tests pass. **Not yet run on the Pi with a HAT.**
+- **AI HAT load:** worker measures HAT busy time -> "HAT: NN %" on the tracker video, telemetry `npu_pct`/`nano_engine`,
+  `/tmp/aerixis-vision-stats.json`; onboard panel Home tile "AI HAT" and a live line on Camera & AI.
+- **GCS:** redesign after Hallmark rules (`aerixis_gcs/frontend/shared/ui/css/hallmark.css`, see GUI-README) and mission completion
+  pop-ups per drone and for the whole mission (`missiondone.js`). Missions unchanged.
+
+## 2026-11-06: v1.1.2 — Pi no longer disturbs manual flight, FC USB carries DDS, review of the GPT repair
+
+**Crash cause (flight log 04_21_34.ulg, found by the GPT/Codex session of 2026-11-05, confirmed here
+in the code):** the v1.1.1 Pixhawk bridge (`aerixis/flight_controller/as2_platform_pixhawk`, upstream AS2 logic)
+streamed `vehicle_rates_setpoint` (zero rates, thrust 0.15) about 80 times a second whenever PX4 was
+armed outside Offboard and AS2 had not yet seen an Offboard exit, i.e. every time the pilot armed and
+flew in Position mode with the Pi running. PX4's rate controller read it next to its own setpoints:
+39 % of thrust samples were 0.15. **The Pi still runs v1.1.1: do not fly with it connected.**
+
+- **Bridge rewrite (GPT, reviewed and kept):** IDLE (publishes nothing) -> asking for Offboard
+  (OffboardControlMode heartbeat only, no setpoints) -> ACTIVE only after PX4 itself reports Offboard.
+  Leaving Offboard (sticks, RTL, LAND, failsafe), disarm, FC feedback loss or a reboot revoke the
+  session and drop old targets; re-entering Offboard does not resume. Arm/Offboard service replies
+  wait for PX4's confirmation. Body-rate and attitude output removed (velocity/position only).
+- **Fixed here:** GPT's bridge revoked Offboard at the first 0.5 s pause in controller commands. In
+  SITL (PX4 1.16, geotag mission) that dropped Offboard in the middle of a person approach (the
+  mission pauses its references up to ~2 s between operations; in bypass mode the controller then
+  waits) -> PX4 Offboard-loss failsafe, mission FAILURE, 0 geotags. Now a pause is a bounded STOP:
+  zero velocity (never the old target) for up to 3 s, then the session is revoked as before.
+  Tests: `tests/test_control_ownership.py` (bridge process, synthetic FC) updated + 1 new case.
+- **Fixed here (2):** GPT's bridge sent the disarm once and waited 5 s for PX4; after an AS2 landing
+  the controller holds hover height, so PX4's land detector never fired ("Disarming denied: not
+  landed") -> LandBehavior "Could not disarm" -> mission FAILURE with the drone armed on the ground.
+  Now, while a disarm is pending and AS2 is LANDED, the bridge commands a 0.7 m/s descent (PX4's land
+  speed; on the ground it only lowers thrust) and repeats the disarm every 0.5 s, up to 10 s.
+- **Fixed here (3):** GPT's bridge refused a second arm/disarm request while one was waiting. The
+  land behaviour disarms after touchdown and the mission tree's own `Disarm` step asks again a moment
+  later -> refused -> mission recovery -> a second landing on a disarmed drone -> FAILURE. Requests for
+  the same state now wait together and get PX4's answer; opposite requests are still refused.
+  Bridge tests: 16 pass (new: two disarm requests share one confirmation).
+- **FC USB = uXRCE-DDS when the Pi is plugged in, MAVLink when QGC is** (V6X-RT has one USB serial
+  port, `/dev/ttyACM0`; PX4 1.17's USB auto-detect knows MAVLink/nsh/u-blox only):
+  `aerixis/onboard_tools/fc_usb_dds_handover.py` — the Pi sends a heartbeat, then over the MAVLink shell
+  `uxrce_dds_client start -t serial -d /dev/ttyACM0` and `mavlink stop -d /dev/ttyACM0`, then starts its
+  agent. `onboard_links.cmd_fc` runs it automatically when the FC port resolves to ttyACM*, and the
+  FC-health MAVLink tap is dropped when it is the same port. No PX4 parameter or SD-card file needed
+  (SYS_USB_AUTO stays 2). Verified on the real V6X-RT from the laptop: 52 /fmu topics, odometry 99 Hz,
+  vehicle_control_mode 2 Hz. After a handover the FC keeps DDS on USB until it is power-cycled.
+  (The SD extras.txt of 2026-11-04 no longer exists; UXRCE_DDS_CFG is 0.)
+- **FC setup after the firmware flashes (NOT changed, operator to decide):** no motor outputs assigned
+  (PWM_AUX_FUNC1-4 = 0; flight log had 101-104, 1100-1900 us), power module off (SENS_EN_INA228 0,
+  BAT1_N_CELLS 0), TFmini off, speed limits 10-12 m/s. List:
+  `aerixis_gcs/flight_analysis/agam_arap00125_20261106/restore_from_flight_log_PROPOSED.txt`.
+- Compass/GPS today (operator OK for each change): CAN GPS's compass has a ~-1.27 G X bias -> off
+  (UAVCAN_SUB_MAG 0); TS100 on GPS2: its IST8310 compass (I2C) is the compass, its GPS serial is off;
+  RTK GPS on CAN2 is the only GPS (SENS_GPS_PRIME 0, blending off). CAN1 port: no frames (empty or faulty).
+
+## 2026-11-02 (later): v1.1.0 — coordinated AI avoidance, Copilot runs the GCS, own person model in SITL, FC link "both"
+
+Software version **1.1.0** (`VERSION` in ~/aerostack2 and ~/aerixis_gcs; shown on the onboard panel;
+Pi image `as2-rescue-onboard:pi5-v1.1.0` = `pi5-laptop`, built on the laptop, NOT yet copied to the Pi).
+
+- **Coordinated avoidance** (operator: both drones swerved at the squares' shared edge, wandered and
+  came back). `as2_rescue_avoidance/coordinate.py`: right of way (a drone holding still is flown
+  around; same direction -> the one behind follows; otherwise the lower drone number goes first),
+  the other drone YIELDS by slowing on its own lane (time-to-breach test, not closest point: a CPA test
+  let a follower creep in), a drone that must go around flies ONE planned cosine curve (side chosen
+  once, right-hand unless the area edge is in the way, run-in/out <= 25 m, at most one wanted miss + 4 m
+  wide, else it waits); goal blocked > 10 s by a hovering drone -> the leg ends a few m short. ORCA only
+  as the last resort (would come inside the gate margin within 4 s). Onboard: `avoidance_policy`
+  auto (default) = coordinated at separation <= 5 m (RTK, SITL 3 m), the brain at wider ones.
+  Simulator: new family `squares` (lane ends of neighbouring squares), weave metric, finished drones
+  leave after 5 s. Tuned by cross-entropy search (`tune.py`, 10 x 20 x 216 episodes, score 19.6 -> 15.5,
+  `models/coordinated.json`, installed with the package). Unseen seeds (540 per rule):
+  3 m RTK: 0 collisions, 0 under separation, 540/540 done, weaves 1.5 (brain 8.2), detour 3.2 m (4.7),
+  time x1.12 (brain x0.99: the yielding drone waits). 10 m GNSS: 1 episode 3 cm under 10 m and 3 not
+  finished (brain 0 / 0) -> auto keeps the brain there. Tests: test_coordinate.py (10),
+  CoordinatedLayerTests (3). NOT yet flown in SITL with the new code (the run was stopped for the Pi build).
+- **Copilot operates the GCS**: answer schema has `actions` (open_page, sim_start/stop/add/3d/cameras,
+  use_arena, apply_plan, accept_conditions, generate, upload, start, cancel, reconcile, ai_on/off, rtl,
+  land, safety, mode). Server checks every step (real drones, sim steps only in Simulation mode,
+  questions get no steps, fixed order incl. Safety before Start, no re-plan on a plain "start",
+  conditions always accepted by the operator's Confirm before trees, steps the operator named but the
+  model left out are added). Drone-changing steps run only after "Confirm & run" in the chat;
+  `web/ui/js/copilot-actions.js` uses the same functions as the GCS buttons. Prompt "tuning" (no weight
+  training): `tools/llm_eval.py` 21 commands in Hinglish/Hindi/English, 15/20 -> 42/42 (x2 runs).
+  Found in the browser run and fixed: trees were made without the conditions accepted ("Before you
+  leave Plan" dialog), camera pitch from the words ignored, my_tasks without jobs.
+- **Operator's person model in SITL**: probe camera over 36 arena people (scratchpad probe_cam*.py):
+  YOLO26n best.pt single-frame detection -45 deg 58-71 %, -60 deg ~50 %, -75/-90 deg 0-17 % (trained on
+  side views: it barely sees a person from straight above) -> search with a -45 deg camera when the
+  model decides. Camera window (`sim_cameras.py` + `detector_worker.py`, own process, GPU, 10 ms/frame)
+  runs the model on every drone (magenta boxes) and publishes droneI/vision/detections; the simulated
+  tracker `detection_source` auto/model/truth picks up only people the model has a box on (lock then
+  kept like a tracker). Tests: 2 in test_sim_arena.py; test_vision.py fixed (missing hfov params).
+- **FC link "both"** (onboard panel + Pi GUI): XRCE agent on Ethernet (UDP) AND the UART at once;
+  PX4 uses one (UXRCE_DDS_CFG). Fixed: Ethernet mode was treated as SITL and dropped the FC USB
+  health tap (now only dropped when the port does not exist).
+- **GCS restart stopped the simulation** (sim.sh ran in the GCS's process group): now its own session.
+- Reminder set for 18:30 (scheduled task pi-image-upload-reminder) to copy and run the image on the Pi.
+- 2026-11-04: Pi 5 (10.245.22.84, phone hotspot) runs v1.1.0 (rollback tag pi5-prev). Bug found there and
+  fixed (be80cef, hot-patched in the container, image rebuild on the laptop): FC link "both" started the
+  Ethernet agent without the XRCE library path. New FC = PX4 FMU v6X-RT, PX4 1.16.2, with XRCE-DDS off
+  (UXRCE_DDS_CFG 0; USB is not a CFG choice in PX4 1.16): enabled over USB from the laptop with two lines
+  appended to the SD card's etc/extras.txt (its other project's content kept, backup made) and
+  SYS_USB_AUTO 0 -> verified on the laptop: 52 /fmu topics, odometry 90 Hz. USB no longer carries MAVLink.
+  Pi settings: fc_mode both, fc_device = the FC's USB by-id path. Not yet seen connected on the Pi.
+- 2026-11-04 (night): v1.1.1 image on the Pi (d4940554eff3) with every fix built in: A8 gimbal idle
+  command limit + motor watchdog + clear "motors not responding" startup message + centre tolerance 5 deg;
+  onboard CPU cut (rclpy default QoS-event handlers off in node_main, runtime reads the system clock):
+  rescue_runtime 49 -> 36 %, Pi 94 -> 85 % busy; tracker 18.2 fps median (p90 26.7). Still open: idle
+  gimbal soak test with nobody in view; NanoTrack on the AI HAT (needs the Hailo DFC); BATTERY_RESERVE
+  abort latched on the bench (reconcile on proper power).
+- Committed in the export repo: f672b21 (v1.1.0) and a follow-up (build retries, Copilot fixes); not pushed.
+- Pi image builds failed twice on the network (GitHub timeout in rosdep update; "Could not resolve
+  packages.ros.org" after a Wi-Fi reconnect at 13:03): Dockerfile now retries apt downloads and the
+  rosdep steps; build runs with --network host. Restarted 13:35.
+- Quick 2-drone SITL check (60 x 40 m, 2 squares, AI on both, all driven by the Copilot): both
+  missions SUCCESS, onboard mode "coordinated", brief yields, closest 19.8 m (no planned curve was
+  needed, so the curve is still only verified in the encounter simulator). Found and fixed on the way:
+  the Copilot made trees twice for an auto-planning mission (uploaded trees replaced), reported an
+  upload that drone0 refused (packages not confirmed), and its start opened a dialog per drone; a
+  leftover model server from the eval filled the GPU. Minor, not fixed: after a page reload the GCS
+  restores an old tree assignment for drones no longer in the fleet (drone2/3).
+
 ## 2026-11-01 (arena run): full 300 x 300 m mission planned on the GCS — take-off failures found
 
 User request: plan on the GCS (not a built-in mission 6/7) a mission over the whole arena, 2
 search/geotag drones + 2 delivery drones with 10 packages each (5 servos x 2 drops), 2 m/s, done
 within 50 min, all 4 cameras and Gazebo visible.
 - GCS: the mission builder got a "Delivery drones" option (custom missions with coverage + geotag
-  may name delivery drones; custom_gcs/web/ui/js/builder.js, page-plan.js, mission_store.py).
+  may name delivery drones; aerixis_gcs/frontend/shared/ui/js/builder.js, page-plan.js, mission_store.py).
   Saved as "Arena search, geotag & deliver": KML = full arena, 15 m, 17 m lanes, survey 2 m/s,
   approach 1 m/s (2 m/s made an approaching drone exceed the 100 deg/s rate limit and abort
   AIRCRAFT_UNSTABLE), return/delivery 2 m/s. Plan: drone0 16 wp ~21 min, drone1 18 wp ~24 min.
@@ -33,7 +812,7 @@ within 50 min, all 4 cameras and Gazebo visible.
      `BasicMotionReferenceHandler::setMode` asks up to 3 times, 3 s each (as2_core,
      as2_motion_reference_handlers; rebuild the behaviours and controller, both link it).
   Gimbal model mass set to the real A8 mini (4 x 0.024 kg, was 4 x 0.1 kg; inertias scaled):
-  custom_gcs/simulation/aerixis_sim/models/gimbal_a8/model.sdf. Not the take-off cause.
+  aerixis_gcs/simulation/aerixis_sim/models/gimbal_a8/model.sdf. Not the take-off cause.
 - GCS Upload kept the last package ID after a start; a re-run reused it and the drone (rightly)
   refused the load. A started mission now clears the ID so the next load gets a new one
   (page-upload.js packageSpent; IDs carry seconds).
@@ -72,15 +851,15 @@ within 50 min, all 4 cameras and Gazebo visible.
   acceleration limit (all unit-tested, installed; need an onboard restart and a new run).
 - GCS simulation auto-stop (user request): Connect -> Simulation panel checkbox "Stop PX4 SITL +
   Gazebo when all missions end" (on by default, saved in config/simulation.json). The GCS server
-  checks every 2 s (thread sim-auto-stop, custom_gcs/server.py; logic SimControl.auto_stop_tick and
+  checks every 2 s (thread sim-auto-stop, aerixis_gcs/backend/server.py; logic SimControl.auto_stop_tick and
   fleet_finished in sim_control.py): only in Simulation mode, only after a mission ran since the
   simulation started, and only when no drone runs a mission and every drone reports fresh status,
   disarmed and DISARMED/LANDED. After 60 s in that state it runs `launch/sim.sh stop` (PX4, Gazebo,
   camera window, onboard stacks; the GCS keeps running). A new mission resets the countdown; a
   drone with stale/unknown state blocks it. The panel shows the countdown with "Keep running"
   (skips auto-stop until the next simulation start). POST /api/sim/auto_stop {enabled|keep_running}.
-  Tests: custom_gcs/tests/test_sim_auto_stop.py (6).
-- GCS mission archive + mission time (user request): custom_gcs/mission_archive.py, driven by the
+  Tests: aerixis_gcs/tests/test_sim_auto_stop.py (6).
+- GCS mission archive + mission time (user request): aerixis_gcs/mission_archive.py, driven by the
   same 2 s server thread. Folders ~/AERIXIS_Missions/Simulation/Mission_N and
   ~/AERIXIS_Missions/Real_Hardware/Mission_N (AERIXIS_MISSIONS_DIR to move), one sub-folder per
   drone: status.json, track.csv (1 Hz: lat/lon/alt, x/y/z, speed, battery, operation, armed,
@@ -93,7 +872,7 @@ within 50 min, all 4 cameras and Gazebo visible.
   the live mission clock + each drone's time; Logs & data -> "Mission archive" lists saved
   missions (time, results) with "Open folder". APIs GET /api/archive, POST /api/archive/open.
   Uploads carry gcs_label (mission name) which the server strips before forwarding. Tests:
-  custom_gcs/tests/test_mission_archive.py (4). Not yet seen with a live mission.
+  aerixis_gcs/tests/test_mission_archive.py (4). Not yet seen with a live mission.
 - Offline AI mission planner (user request): Plan page card "AI mission planner". The operator
   types the mission in their own language (Hinglish/Hindi/English); a local model fills the Plan
   form: mission (built-in or custom features), parameters, each drone's role, orbit drones,
@@ -105,7 +884,7 @@ within 50 min, all 4 cameras and Gazebo visible.
   downloads SHA-256 verified. llama-bench: prompt ~3000 tok/s, generation ~60 tok/s. Measured in
   the GCS: 4-6 s per answer (~50 words/s), model load + warm-up 14 s once (kept loaded; first use
   without warm-up took 17 s because Vulkan compiles its shaders). Output forced to a JSON schema;
-  the server (custom_gcs/llm_planner.py) clamps parameters to their limits, refuses delivery roles
+  the server (aerixis_gcs/llm_planner.py) clamps parameters to their limits, refuses delivery roles
   for drones without packages, switches search_deliver without a delivery drone to geotag,
   checks lane spacing against the camera footprint (exact formula), forces "needs info" when no
   area is loaded, and appends the current area/drone state to the operator's message. APIs GET
@@ -181,6 +960,79 @@ within 50 min, all 4 cameras and Gazebo visible.
 - Run 8 (Mission 6, started by the operator from the GCS, ~24 min when last checked): AI on the
   delivery drones only; search drones 11 + 13 geotags still flying at 23-24 min with no failure;
   delivery 9 + 9 packages.
+- 2026-11-02 fixes from the operator's report:
+  - Copilot answered garbage (",6#&-*=C3<2)E#;", then a JSON error): the 8-bit attention cache
+    (-ctk/-ctv q8_0) with flash attention on this Vulkan build corrupts the output. Removed (f16
+    cache, 4k context, 3.0 GB). Verified: sane answers in ~1.5 s.
+  - Gazebo 3D window crashed at start (OGRE segfault) while the model held GPU memory; started
+    first, both run (model 3.0 GB + Gazebo). The GCS now stops the model before starting the
+    simulation or the 3D window (LocalPlanner.release_gpu); it reloads on the next chat.
+  - Loading a KML drew the lanes of the mission chosen last (e.g. only mission 7's 2 search drones):
+    loading an area now shows only the boundary; lanes are drawn when the mission is planned
+    (Copilot Apply -> Plan.previewLanes draws one band per search drone without assigning trees;
+    trees after the conditions are accepted).
+  - Copilot "Step-by-step": one question at a time with buttons and an input (area, what the
+    drones do, roles / orbit drones, height, lane spacing from the camera, speed, AI drones,
+    emergency) -> editable plan card. The chat model is told to ask one question at a time in the
+    same order and to refuse other topics without answering them.
+  - Geofence (onboard, engine.fence_check): once inside the KML search area during the mission,
+    more than 5 m outside it for 1 s (except take-off, return, landing) latches GEOFENCE_BREACH,
+    stops motion and the recovery branch flies the mission's emergency action (RTL or LAND).
+    Launch points outside the area and the transit are allowed. Mission conditions say so.
+    Tests: test_geofence.py (3). Not flown yet. Delivery drones' trees set no search area, so the
+    fence applies to the search drones only; PX4's own geofence is still configured separately.
+- Mission 8 "My drones, my tasks" (2026-11-02, user request: every drone may search, geotag AND
+  drop; jobs and sensors per drone): planner per-aircraft features may now differ in camera,
+  payload, geotag, drop and orbit (only type/finish/emergency are shared); each drone gets its own
+  drop permission (delivery_policy) from its own tree; delivery drones need a search drone that
+  geotags. GCS Plan page: mission 8 with a job table per drone (Search, Camera, Geotag, Drop,
+  Orbit, Deliver) limited by what the drone reports (no camera -> lanes only; no servo -> no
+  drop/deliver; camera can be switched off when removed); a drone with no job stays down; auto
+  plans on accept. Copilot: same table in the plan card, "My own mix" in Step-by-step, the model
+  fills plan.tasks (checked against the real sensors); a mission 7 answer with every drone in
+  the same role becomes mission 8. Verified in the GCS: "i want to make my all drone search swarm
+  geotagged and deliver payload" -> mission 8, 4 x search+geotag+drop, lanes for 4 drones (8 wp,
+  ~10 min each), Upload asks the package count on all 4. Tests: planner
+  test_each_drone_its_own_sensors_and_tasks; GCS test_llm_planner (3 new). Not flown yet.
+- Copilot "HTTP Error 400" after a long chat: the request was 4127 tokens, the model's window 4096
+  (system prompt with rules, two examples, every parameter and drone, plus the history). Window
+  now 8192 (3.6 GB GPU; Gazebo window keeps running), the history is trimmed oldest-first to fit
+  (latest question always kept, each message <= 1500 chars), an overflow is retried with the
+  question alone, replies may be 1000 tokens and a cut-off reply says "send again" instead of a
+  JSON error. Tests: HistoryTrimTests (2). Verified: 14-message chat without an error.
+- Area split into squares (2026-11-02, "divide the area in 4 parts, square form"): planner
+  coverage.partition_region(split='grid') cuts the area's extent (lane frame, heading respected)
+  into a near-square grid (grid_shape: 4 -> 2 x 2, 6 -> 2 x 3, 3 -> 2 + 1), clips the lanes to
+  each cell (inner edges give way by half the corridor), each search drone flies its own square;
+  request split_grid 1 (default strips). GCS: "Area split between drones" dropdown (Strips /
+  Squares) in every lane mission and in the Copilot card. Tests: test_four_drones_get_four_squares,
+  test_strips_stay_the_default. Verified on the arena: 4 squares drawn.
+- Copilot honesty and troubleshooting: the instructions list what it can and cannot do (no
+  per-drone height/speed, no hand-drawn zone per drone, no other split shapes, no schedules, no
+  PX4 settings, no upload/start) and it must say "I can't do that yet". Every message carries the
+  GCS status (link, safety switch, per drone: connection, why Start is not allowed (Upload page
+  blocker), last mission result, health/abort reason, battery, GNSS, camera, AI; unmet plan checks;
+  last 12 notifications); problem questions (topic "troubleshoot", button "What's wrong?") are
+  answered only from it, with the fix. The server also reads the operator's words (apply_intent):
+  "square/grid/N parts/hisse/bhaag/divide" -> squares, and N parts with fewer search drones ->
+  every drone searches (mission 8). Tests: IntentTests (2). Verified: "What's wrong?" -> Safety
+  SAFE + trees not uploaded; per-drone height -> "I can't do that yet".
+- Operator's mission 7 (mission 8, 4 squares, 20 m, 19 m lanes; checked at ~10 min, still running):
+  - Camera not sweeping: correct - at 20 m the 65 deg camera sees 25.5 m across (12.7 m each side)
+    and 19 m lanes need 10.5 m each side; trees have sweep_deg 0, pitch -90.
+  - "PersonIncident failed (x17883)" warnings: normal behaviour reported as a failure. The reactive
+    search ticks its person check ~50/s (IDLE -> RUNNING -> FAILURE when nobody is seen); the
+    mission manager logged every RUNNING -> FAILURE as WARN and journaled every transition (44 MB
+    in 6 min). events.expected_failures (conditions, fallback branches except the last, children
+    of ForceSuccess/ForceFailure/Inverter): no WARN, and only their SUCCESS is journaled.
+    Tests: test_quiet_failures.py (2). Takes effect at the next onboard start.
+  - Camera window showed drones 1-3 "waiting for camera" although Gazebo published them (after the
+    3D window was reopened): sim_cameras.py re-subscribes a drone whose images stop for 5 s while
+    others arrive. Window restarted: all 4 at 8.4 fps.
+  - Sim 2 geotagged 4, dropped 0: "Drop height 20.1 m outside 5.0..20.0 m" (planned at the top of
+    the window). DropPayload / DropAtTarget now descend straight down to 0.5 m inside the window
+    (up to 15 m above it), hover, then release; the resume climbs back. DropPayload tree timeout
+    5 -> 30 s. Tests: DropHeightTests (2). Next onboard start.
 - Known, not changed: AS2 go_to passes max_speed as a per-axis limit, so a diagonal leg flies up
   to 2.8 m/s at "2 m/s" (lanes along an axis fly 2.0). Transit and delivery legs are diagonal.
 
@@ -190,7 +1042,7 @@ User request: delivery drones carry several packages; set on the onboard compute
 servo (channel) and how many drops each servo makes; AERIXIS uses it for the drops; the GCS
 fetches each drone's payload set-up when it connects and plans with it; a delivery drone keeps
 delivering until all its packages are dropped, then RTL.
-- Drone control panel (rescue_ws/scripts/onboard_web.py, onboard_links.py): new "Payload drop"
+- Drone control panel (aerixis/onboard_tools/onboard_web.py, onboard_links.py): new "Payload drop"
   card on the Drone page — servo rows (PX4 Offboard Actuator Set 1-6 + drops), live capacity,
   hold and release-end values, drop height window, "operator confirms loaded packages" and
   "overhead drop envelope verified" switches (both existed as settings without panel controls).
@@ -337,7 +1189,7 @@ from the lane — made the drone leave the path diagonally, geotag, then fly bac
 point where it left. Wanted: follow the lane until the person is close, short move to them,
 geotag, continue by the shortest way (no backtracking); gimbal straight down sweeping left and
 right; notification bell showed the map instead of the list.
-Runtime (rescue_ws/src/as2_rescue_runtime):
+Runtime (aerixis/rescue_actions/as2_rescue_runtime):
 - vision_ops.lane_gate(): while a coverage leg (SurveyWaypoint) is flown, a locked person is not
   a detection on the transit from take-off to the first lane, nor while they are more than
   approach_ahead_m (3 m) ahead along the lane; the lock is kept and the lane brings the aircraft
@@ -393,14 +1245,14 @@ second, age of the newest, longest runtime tick gap):
   FC is its own computer and keeps sending IMU.
 - Gazebo rendered on the Intel iGPU (iris) while the RTX 4050 was idle (12 MiB used).
 Changes:
-- custom_gcs/simulation/aerixis_sim/px4_env.sh: NVIDIA PRIME render offload (GLX + EGL) when an
+- aerixis_gcs/simulation/aerixis_sim/px4_env.sh: NVIDIA PRIME render offload (GLX + EGL) when an
   NVIDIA GPU is present (AERIXIS_SIM_GPU=0 to disable). Verified: 3D window and server load the
   NVIDIA GL/EGL libraries, no iris; real-time factor 0.7-0.8 -> 0.83.
-- launch/sim.sh + rescue_ws/scripts/sitl_onboard.sh: each drone's onboard software (AS2 core +
+- launch/sim.sh + aerixis/onboard_tools/sitl_onboard.sh: each drone's onboard software (AS2 core +
   rescue launch, sim vision, mission manager, gateway) runs at nice 10 (ONBOARD_NICE); Gazebo,
   PX4, the DDS agent, FC guardian and radio hub keep normal priority.
 - rescue runtime: readiness-lost lines carry the IMU/tick diagnostics (also useful on the Pi).
-- Planner (rescue_ws + custom_gcs/vendor copy): ManagedLand time limit 120 s (30 s default in the
+- Planner (rescue_ws + aerixis_gcs/vendor copy): ManagedLand time limit 120 s (30 s default in the
   simple tree) -> 600 s (LAND_TIMEOUT_S). At the limit the landing was cancelled in mid-air and the
   drone held position low; a real landing failure still ends at once. 69 planner tests pass.
 Bugs that also affect the real drone (all fixed this session): EMERGENCY dead-end after an aborted
@@ -459,7 +1311,7 @@ Fixes:
 
 User request: a toggle on the map to draw the mission polygon point by point instead of always
 loading a KML file, for Simulation (arena) and real-drone missions alike.
-- custom_gcs/web/ui/js/areadraw.js (new): click to add corners, drag to move, drag a midpoint to
+- aerixis_gcs/frontend/shared/ui/js/areadraw.js (new): click to add corners, drag to move, drag a midpoint to
   insert, right-click to remove, finish on the first corner / double-click / Enter, Esc stops,
   Ctrl+Z undoes. Live corner count, area and perimeter; a crossing outline is refused; under
   100 m² is refused; in Simulation, corners outside the arena give a warning. The drawing is kept
@@ -477,7 +1329,7 @@ loading a KML file, for Simulation (arena) and real-drone missions alike.
 User request: clicking Simulation shows only a loading window (no setup), Gazebo opens, an
 Add drone button adds drones one by one into the same running arena and Gazebo window, no
 error pop-ups while it starts.
-- Loading window (custom_gcs/web/ui/js/simoverlay.js): stages only; Ready view has 3D window,
+- Loading window (aerixis_gcs/frontend/shared/ui/js/simoverlay.js): stages only; Ready view has 3D window,
   Add drone (< 4), Close, Go to Plan. A failed add says "The drone was not added" with the
   launcher output; Retry finishes that drone instead of restarting the simulation.
 - launch/sim.sh: `add` (add_px4.sh spawns PX4 instance N into the running world on fixed take-off
@@ -495,10 +1347,10 @@ error pop-ups while it starts.
 
 ## 2026-10-31: rescue arena simulation (PX4 SITL), drone camera window, arena on the GCS maps
 
-User request: test every mission in the user's 300 x 300 m rescue arena (custom_gcs/simulation/
+User request: test every mission in the user's 300 x 300 m rescue arena (aerixis_gcs/simulation/
 rescue_arena_300: 50 people, 180 trees, generator with a GPS origin), placed at a chosen map
 location, with geotags checked in the arena, and every drone's camera in a separate window that
-opens from the GCS Simulation mode. Tooling: custom_gcs/simulation/aerixis_sim (README.md there).
+opens from the GCS Simulation mode. Tooling: aerixis_gcs/simulation/aerixis_sim (README.md there).
 - prepare_arena.py: arena regenerated at the chosen origin in ~/.local/share/aerixis/arena/<lat>_<lon>
   (originals untouched); spawns in the 19 m central clearing, 20 m apart, >= 4 m from canopies
   (1-4 drones); sim_info.json (home, spawns, persons, world).
@@ -518,7 +1370,7 @@ opens from the GCS Simulation mode. Tooling: custom_gcs/simulation/aerixis_sim (
   stack geotags from its own estimate. Fallback without Gazebo: persons converted to the earth frame
   from the pose on the ground before the first take-off (the estimator's local origin is not at
   the spawn and jumped 4-25 m while settling; drones do not share one origin). Tests:
-  rescue_ws/src/as2_a8_tracker/test/test_sim_arena.py (13 package tests pass).
+  aerixis/camera_tracking/as2_a8_tracker/test/test_sim_arena.py (13 package tests pass).
 - PX4 estimated heading 6-7 deg off the true heading in this world (generic world magnetic field vs
   WMM declination; EKF2_MAG_DECL changed live had no effect): simulation artefact, documented.
 - launch/sim.sh start N --arena --home LAT,LON[,ALT] [--no-3d] [--no-cameras]; `cameras`; stop
@@ -561,7 +1413,7 @@ opens from the GCS Simulation mode. Tooling: custom_gcs/simulation/aerixis_sim (
   silently - before, no location meant only a toast), then live stages from /api/sim/status
   progress (arena, Gazebo, PX4 k/N, onboard, drones added, link + all answering), ready summary
   with Go to Plan, failure view with launcher output and Retry. Tested from Field mode: 1 drone at
-  the map centre (28.68183, 77.49632) ready, paired and answering with no typing. Maps: arena outline + 50 ground-truth people; geotag tooltip/popup "x m from
+  the map centre ready, paired and answering with no typing. Maps: arena outline + 50 ground-truth people; geotag tooltip/popup "x m from
   human_NNN". Plan: "Use arena as search area" (arena inset 10 m as KML).
 - Verified: arena + PX4 ready for take-off; GPS = chosen home exactly; camera frames; gimbal sync;
   2 drones from the GCS Start button (ready in ~3 min); camera window open; both trackers locked
@@ -729,7 +1581,7 @@ Changes (nothing removed, no node or topic dropped, the brain keeps full rate):
 
 ## 2026-10-25: A8 camera bring-up on the Pi: video reader fix, gimbal/power finding
 
-Camera came up at 192.168.144.25 (MAC 7c:ea:68:8b:e3:27); RTSP main.264 = H.265 1280x720.
+Camera came up at 192.168.144.25 (MAC 7c:ea:68:xx:xx:xx); RTSP main.264 = H.265 1280x720.
 - Camera + network are fine when the camera is up: a standalone reader with the tracker's own
   settings gets 25.0 fps for 60 s with no gaps, also with gimbal command load. HEVC decode costs
   ~45 % of one Pi 5 core. The person model still benchmarks 43 Hz.
@@ -772,12 +1624,12 @@ Camera came up at 192.168.144.25 (MAC 7c:ea:68:8b:e3:27); RTSP main.264 = H.265 
 
 ## 2026-10-25: One-command field start (start_field.sh)
 
-`./start_field.sh` on the GCS laptop: finds the Pi (saved IP, else scans for its panel on port
+`launch/start_field.sh` on the GCS laptop: finds the Pi (saved IP, else scans for its panel on port
 8090; or PI_IP=...), runs `docker compose up -d onboard` on it over SSH (the service also starts by
 itself at boot), starts the GCS on 0.0.0.0:8765 (phones on the same Wi-Fi) and opens the telemetry
 radio at 57600 once the *new* GCS server answers (first run opened it on the old server just before
 it was replaced; fixed). Ctrl+C stops the GCS; the Pi keeps running. Never arms or flies.
-Camera at that time: answered ARP once (MAC 00:30:1b:ba:02:db) then nothing for 60 s on
+Camera at that time: answered ARP once (MAC 00:30:1b:xx:xx:xx) then nothing for 60 s on
 192.168.144.0/24 or 192.168.10.0/24: power or cable, not software. The camera link retries by itself.
 
 ## 2026-10-25: Full bench health check on the Pi (new image, real FC, disarmed)
@@ -800,7 +1652,7 @@ heartbeat always said OFFBOARD or POSCTL (so LOITER etc. were never shown).
 
 - GCS sidebar: new "Mode: <PX4 mode>" button -> Flight mode panel: tick aircraft, pick Offboard,
   Position hold, Altitude hold, RTL or Land; the current PX4 mode is highlighted and each request
-  shows sending / sent to PX4 / accepted / refused (custom_gcs/web/ui/js/flightctl.js, gcs.css;
+  shows sending / sent to PX4 / accepted / refused (aerixis_gcs/frontend/shared/ui/js/flightctl.js, gcs.css;
   main.js?v=15, gcs.css?v=13). RTL / Land use the existing emergency path (FC guardian).
 - GCS server: /api/mode with drone_ids -> DO_SET_MODE per MAVLink system ID, re-sent each second
   until the aircraft answers; COMMAND_ACK tracked in state.mode_cmds and logged.
@@ -829,7 +1681,7 @@ transform: earth" on every twist while there is no GPS origin), each handled by 
 `ros2 launch` in Python. No simulator was running on the Pi.
 
 Fixes:
-- New C++ package rescue_ws/src/as2_rescue_rate_gate (`rate_gate`): takes pose/twist/IMU (25 Hz)
+- New C++ package aerixis/rescue_actions/as2_rescue_rate_gate (`rate_gate`): takes pose/twist/IMU (25 Hz)
   and /tf (30 Hz *per frame*, so a slow gimbal transform is never dropped) once, without decoding,
   and republishes them under `<drone>/rescue/in/...`. rescue.launch.py remaps the Python nodes
   (runtime, geolocator, payload, swarm agent, delivery zone, gimbal, surface, route) onto it; code
@@ -899,7 +1751,7 @@ PYTHONNOUSERSITE=1 on this laptop: numpy 2 in ~/.local; the mesh test needs pyse
 ## 2026-10-25: GCS "Onboard calibration" finds the Pi by itself
 
 The page no longer needs the Pi's IP typed in (it changes with every hotspot). New
-custom_gcs/onboard_discovery.py + GET /api/onboard/discover on the GCS server: scans the /24 of each
+aerixis_gcs/onboard_discovery.py + GET /api/onboard/discover on the GCS server: scans the /24 of each
 of the laptop's real interfaces on port 8090 (second pass with a longer timeout on a cold network)
 and keeps hosts whose /api/state has the panel's own fields (drone_id, web_port). onboardcal.js:
 saved address first; if empty or not answering, search, pick the panel with the selected drone's
@@ -965,7 +1817,7 @@ built for v1.14 messages. FC programmed over USB from the laptop: static IP 192.
 (net.cfg), UXRCE_DDS_CFG=1000 (Ethernet), UXRCE_DDS_AG_IP=192.168.10.20 (the Pi), port 8888,
 MAV_SYS_ID 1 — verified after reboot (`netman show`, `uxrce_dds_client status`). It was in DHCP
 "fallback" with DDS off before.
-Changes: `projects/px4_msgs` → release/1.16 (pinned in as2_cli/projects.repos; v1.14 copy backed
+Changes: `aerixis/flight_controller/px4_msgs` → release/1.16 (pinned in as2_cli/projects.repos; v1.14 copy backed
 up in the scratchpad). as2_platform_pixhawk: GPS from latitude_deg/longitude_deg/
 altitude_ellipsoid_m (the old ÷1e7/÷1e3 scaling removed), BatteryStatus.design_capacity gone (NaN),
 attitude setpoint roll/pitch/yaw_body gone. Only VehicleStatus is versioned in 1.16 →
@@ -1014,7 +1866,7 @@ hot-patched in the running Pi container; the image must be rebuilt to keep it af
 
 ## 2026-10-24 (night): GCS menu "Onboard calibration"
 
-`custom_gcs/web/ui/js/onboardcal.js` (+ CSS in gcs.css, entry added in main.js after Logs & data;
+`aerixis_gcs/frontend/shared/ui/js/onboardcal.js` (+ CSS in gcs.css, entry added in main.js after Logs & data;
 backups `*.before_onboardcal_20261024`). Opens the drone's onboard panel full window, straight on
 its Calibrate page (`http://<onboard-ip>:8090/#calib`): aircraft selector, address field remembered
 per aircraft, Connect / reload / new-tab buttons, reachability check with a "connect to the
@@ -1027,7 +1879,7 @@ handled, phone width without sideways scroll.
 
 ## 2026-10-24 (night): onboard panel redesigned — sidebar pages, widgets, calibration page, PIN
 
-`rescue_ws/scripts/onboard_web.py` page rebuilt (all earlier features kept): icon sidebar (bottom bar
+`aerixis/onboard_tools/onboard_web.py` page rebuilt (all earlier features kept): icon sidebar (bottom bar
 on a phone) with six pages — **Home** (vehicle tiles: battery, GNSS, altitude, mode, camera,
 mission; onboard links with restart), **Connect** (GCS radio, flight controller, mesh as segmented
 buttons; baud lists; UDP-only fields appear only in UDP mode; plugged-in ports), **Calibrate**
@@ -1197,7 +2049,7 @@ telemetry radio, drone0 paired. Findings and fixes:
 
 ## 2026-10-23: GCS emergency view only on a real emergency, automatic reset after a flight, Pi image
 
-- **Emergency view** (`custom_gcs/web/ui/js/emergency.js`) opens by itself only when AERIXIS core has
+- **Emergency view** (`aerixis_gcs/frontend/shared/ui/js/emergency.js`) opens by itself only when AERIXIS core has
   failed on an aircraft in the air (not running on the Pi, or the FC guardian took over after losing it)
   and closes by itself when that is over ("Emergency over"). Aborts, PX4 faults, battery, link loss,
   mission failures and the operator's own RTL/LAND are toasts only (alerts.js). The Emergency button
@@ -1265,7 +2117,7 @@ toggle + Gazebo SITL) not started.
 
 ## 2026-10-23: in-flight avoidance stage 1 — simulator + ORCA baseline
 
-New package `rescue_ws/src/as2_rescue_avoidance` (simulator with base-station / LoRa link models, ORCA
+New package `aerixis/collision_avoidance/as2_rescue_avoidance` (simulator with base-station / LoRa link models, ORCA
 shield with right-hand passing, 5 encounter families, evaluation CLI). 13 500 simulated episodes:
 today's stop gate never collides but aborts ~98 % of missions that meet another drone and still dips
 to 7.7 m; ORCA completes 99.9 % with 0 collisions, head-on always passes on the right; 5 brief dips to
@@ -1306,7 +2158,7 @@ User report: cancelling a mission left the drone hovering; Orbit person: drone0 
   on phones/tablets; checked at 1024 and 375 px, no sideways scroll).
 - **GCS has no file link to AS2 any more**: removed "Add simulated aircraft" (it read
   `~/.local/share/as2-sitl` tokens) — add every aircraft with ID, system ID and token (`launch/sim.sh
-  pairing` / `launch/onboard.sh token`); the planner is a copy in `custom_gcs/vendor/as2_rescue_planner`
+  pairing` / `launch/onboard.sh token`); the planner is a copy in `aerixis_gcs/vendor/as2_rescue_planner`
   (`tools/sync_planner.sh`, version stamp) instead of an import from `~/aerostack2`; the laptop BT runner
   (`/api/tree/run`, unused) needs `AERIXIS_LOCAL_BT=1`. Backups `*.before_no_file_link_20261023`,
   `*.before_sidebar_controls_20261023`.
@@ -1406,7 +2258,7 @@ Open, found today (not changed — design decisions):
 - `launch/gcs.sh`, `launch/sim.sh`, `launch/onboard.sh` (see `launch/README.md`): start / stop / status / logs,
   each in the background with pid and log files in `~/.local/share/aerixis`. `onboard.sh start [--sim|--docker]`,
   `onboard.sh install` (systemd + desktop autostart of the panel).
-- Onboard control panel `rescue_ws/scripts/onboard_web.py`: the last supervised link (`web`, port 8090). It is a
+- Onboard control panel `aerixis/onboard_tools/onboard_web.py`: the last supervised link (`web`, port 8090). It is a
   browser page served by the Pi, so it works on Ubuntu Server without a screen. It sets up the GCS radio, FC link,
   A8 camera (plus a link to the A8 tracker's own dashboard), mesh, identity/pairing and safety switches; shows link
   states, live PX4 data and the onboard log. Changes need a PIN (`token` action). Flight links are refused while
@@ -1434,10 +2286,10 @@ env vars `AS2_*`, storage keys `as2gcs.*`, the `X-AS2-GCS` header, STATUSTEXT pr
 AeroStack2-based stack. Credit line kept in the GCS About dialog and READMEs: built on the open-source AeroStack2
 framework (BSD licence).
 
-- **Logo** (`custom_gcs/web/ui/brand/`): user's original raster (`aerixis-logo-original.webp/.png`), SVGs traced from it
+- **Logo** (`aerixis_gcs/frontend/shared/ui/brand/`): user's original raster (`aerixis-logo-original.webp/.png`), SVGs traced from it
   (`aerixis-logo.svg` navy #0B2347 + teal #04A9B3, `aerixis-logo-dark.svg` light on dark, `aerixis-mark*.svg`,
-  `aerixis-icon.svg` + 512/192 PNG, `web/favicon.ico`), generator `custom_gcs/tools/make_brand.py`.
-- **GCS** (`/home/prince/custom_gcs`, not git; originals in this session's scratchpad `gcs_backup/custom_gcs_orig.tar`):
+  `aerixis-icon.svg` + 512/192 PNG, `web/favicon.ico`), generator `aerixis_gcs/tools/make_brand.py`.
+- **GCS** (`/home/prince/aerixis_gcs`, not git; originals in this session's scratchpad `gcs_backup/custom_gcs_orig.tar`):
   title, favicon, sidebar brand tile (logo + "Mission control", click = About), footer, all UI text, toasts, emergency
   view, preflight/connect/logs pages, classic.html + web/js, BT catalogue descriptions, download names
   (`aerixis-*.json/.xml`), server messages/banner (server.py; **live after the next GCS restart** — not restarted),
@@ -1457,7 +2309,7 @@ framework (BSD licence).
   Python suite: 290 passed (rescue_ws/src), gateway tests 21 passed; all GCS JS `node --check` ok.
 - **Intentional leftovers**: the repo-root README keeps the upstream AeroStack2 README (framework docs, licence)
   below a new AERIXIS intro; `Aerostack2` in licence headers and `setup.py` maintainer fields; `ros_inspector` shows real
-  ROS node/package names (`as2_*`); script names such as `./2_launch_as2.sh` quoted in UI hints are real file names.
+  ROS node/package names (`as2_*`); script names such as `launch/2_launch_as2.sh` quoted in UI hints are real file names.
 
 ## 2026-10-22 (night): external mode change ends the operation; gateway obeys only its own system ID
 
@@ -1517,7 +2369,7 @@ Verified (software only):
 
 Not verified yet: SITL (PX4 LAND / RC mode switch mid-leg with AERIXIS core alive, then back to OFFBOARD);
 the running SITL was not touched. The GCS's legacy single-drone buttons (ARM, takeoff, land, mode,
-mission upload/stop in `custom_gcs/server.py`) always address system 1, so with this filter they
+mission upload/stop in `aerixis_gcs/backend/server.py`) always address system 1, so with this filter they
 reach only the drone whose `system_id` is 1 (before, every drone on the radio obeyed them).
 If an AERIXIS land plugin that hands landing to PX4 (`land_plugin_platform`) is ever configured, its
 PX4 LAND would read as a takeover; the rescue configs use `land_plugin_speed`.
@@ -1528,7 +2380,7 @@ Request: a drone start page that shows the whole swarm is ready to fly; camera o
 mission uses it; flight data / errors / logs as small pop-ups; full-screen emergency with an RTL
 or LAND choice (also a mission setting); own missions saved for later, built-ins never deletable;
 a simple builder (sensors → mission type → features) that applies all nodes automatically with
-full safety. GCS details: `custom_gcs/web/GUI-README.md` (custom_gcs is outside this repo).
+full safety. GCS details: `aerixis_gcs/frontend/GUI-README.md` (custom_gcs is outside this repo).
 
 - **Planner: feature spec → tree** (`as2_rescue_planner/features.py`): `feature_spec()` checks the
   operator's choices (camera, payload, type coverage/watch/track, detect, geotag, orbit, drop,
@@ -1615,14 +2467,14 @@ emergency must work with AERIXIS core down; fast one-command start on the Pi 5. 
   `drone.manual()` branch. Commands for another system ID are now ignored for these three commands
   only (other COMMAND_LONGs are still not filtered by target — see open items; fixed in the
   "external mode change" section above).
-- **PX4 failsafe layer**: `rescue_ws/scripts/px4_failsafe_params.py` sets `COM_OBL_RC_ACT` (3 RTL /
+- **PX4 failsafe layer**: `aerixis/onboard_tools/px4_failsafe_params.py` sets `COM_OBL_RC_ACT` (3 RTL /
   4 LAND) and `COM_OF_LOSS_T` via MAVLink (hardware, FC USB) or `px4-param` (SITL), and prints
   `NAV_DLL_ACT`, RC-loss and RTL parameters; `sitl_onboard.sh` runs it per instance
   (`EMERGENCY_ACTION`) and starts a guardian per drone.
-- **AERIXIS PX4 platform** (`projects/as2_platform_pixhawk`, C++; on top of the earlier local changes in
+- **AERIXIS PX4 platform** (`aerixis/flight_controller/as2_platform_pixhawk`, C++; on top of the earlier local changes in
   that file): no setpoints to PX4 while armed outside OFFBOARD after having been in it (heartbeat
   only). See the SITL finding below.
-- **Fast Pi start**: `rescue_ws/scripts/as2_pi.sh start|install|up|down|status|logs|failsafe`;
+- **Fast Pi start**: `aerixis/onboard_tools/as2_pi.sh start|install|up|down|status|logs|failsafe`;
   systemd units in `rescue_ws/systemd/` (`as2-fc-link`, `as2-fc-guardian` with `Type=notify` + 3 s
   watchdog + cores 0–1, `as2-onboard`, `as2-rescue.target`); `as2_onboard_service.py` gains the
   `guardian` link (restart 1–2 s, in the healthcheck), `run --only/--skip`, `exec NAME`, start gaps
@@ -1652,7 +2504,7 @@ PX4 SITL v1.14.3, one x500, mission human_geotag_resume at 12 m (`sitl_onboard.s
 - D: AERIXIS core alive, mission running, GCS COMMAND_LONG over the gateway: RTL for system 2 → ignored (no
   ACK); LAND to system 1 component 1 → ACK ACCEPTED in 0.04 s, PX4 LAND from 12.5 m, repeat → ACK,
   no second command.
-- **Found in D, fixed in AERIXIS's PX4 platform** (`projects/as2_platform_pixhawk/src/pixhawk_platform.cpp`
+- **Found in D, fixed in AERIXIS's PX4 platform** (`aerixis/flight_controller/as2_platform_pixhawk/src/pixhawk_platform.cpp`
   `sendCommand()`): after PX4 left OFFBOARD, the platform kept streaming trajectory setpoints
   (~58 Hz, here the still-running GoTo's velocity). PX4 v1.14's uXRCE bridge writes them into the
   same uORB topics PX4's own RTL/LAND/position modes use: the GCS LAND touched down but PX4's land
@@ -1757,7 +2609,7 @@ no BT/C++ or GCS<->AERIXIS bridge change):
   began, pushed out of the peer's orbit (radius + 10 m), sweep yaw and take the next unclaimed person
   (up to 120 s, then fail → normal return). Shown in `rescue/state.yielded`.
 - **GCS**: drone card "Now" row shows `responding to L1 (claimed)` or `L1 left to drone0`
-  (`custom_gcs/web/ui/js/dronecard.js`); observer `links.swarm` carries `person_claim`/`peer_claims`.
+  (`aerixis_gcs/frontend/shared/ui/js/dronecard.js`); observer `links.swarm` carries `person_claim`/`peer_claims`.
 - Trade-offs: two different people closer than 8 m count as one (one is left for the next pass);
   a claim without a range estimate (gimbal near horizon) cannot be matched by peers; claims are
   in memory only (a runtime restart drops it). Tracker labels are per drone, so matching is by
@@ -1795,9 +2647,9 @@ no BT/C++ or GCS<->AERIXIS bridge change):
   environment (`A8_TRACKER_PYTHON`) so ROS keeps its numpy. `compose.yaml` (host network, serial devices
   only, volume `/data`, restart unless-stopped), `onboard.env.example`, `setup_pi5.sh` (UART, permissions,
   build, start), README. The container runs `as2_onboard_service.py`: the same link commands as the Pi GUI
-  (now shared in `rescue_ws/scripts/onboard_links.py`), supervised with back-off, waits for unplugged
+  (now shared in `aerixis/onboard_tools/onboard_links.py`), supervised with back-off, waits for unplugged
   radios, prints the GCS pairing token, healthcheck via `status`.
-- **Mesh requirement**: `rescue_ws/scripts/mesh_check.py budget|live`. Swarm gates need peers <= 1 s old
+- **Mesh requirement**: `aerixis/onboard_tools/mesh_check.py budget|live`. Swarm gates need peers <= 1 s old
   (~2 updates/s per aircraft). A responding drone's peer frame needed 2 radio frames (only 1 update/s at
   the serial bridge's 2 frames/s) — fixed with a compact wire form (`swarm.compact_peer/expand_peer`,
   backwards compatible) and rounded values: now 1 frame (~190-255 B on air). Hardware rule: LoRa air rate
@@ -1840,7 +2692,7 @@ can time out while SITL loads the laptop).
   take-off waits for a fresh position before recording home (crashed with stale evidence); return-to-launch keeps
   yaw (path-facing turn while accelerating out of an orbit tripped the stability monitor); failure reasons are
   logged by the runtime and shown in the GCS.
-- **Multi-drone SITL**: `./3_launch_simulation.sh N` (20 m apart) + `DRONES=N sitl_onboard.sh`; GCS "Add simulated
+- **Multi-drone SITL**: `launch/3_launch_simulation.sh N` (20 m apart) + `DRONES=N sitl_onboard.sh`; GCS "Add simulated
   aircraft" button.
 
 **Open / next**: (1) ~~person de-confliction between drones~~ — implemented, see the section above. (2) Real
@@ -1851,16 +2703,16 @@ hardware validation. (3) Pi 5 Docker packaging.
 ### What was added
 | Area | What exists |
 |---|---|
-| A8 tracker in AERIXIS | `rescue_ws/src/as2_a8_tracker`: your multilock1 tracker vendored unchanged except a small `as2_link.py` hook (gimbal attitude read-back, release/suppress/set-attitude commands on UDP 9091). ROS bridge publishes `vision/target`, `gimbal/state`, `perception/tracks`, `camera/health`; `vision/command` goes back to the tracker. Modes: `preview`, `track`, `sim` (SITL camera/gimbal simulator). Original 54 tracker tests still pass. |
+| A8 tracker in AERIXIS | `aerixis/camera_tracking/as2_a8_tracker`: your multilock1 tracker vendored unchanged except a small `as2_link.py` hook (gimbal attitude read-back, release/suppress/set-attitude commands on UDP 9091). ROS bridge publishes `vision/target`, `gimbal/state`, `perception/tracks`, `camera/health`; `vision/command` goes back to the tracker. Modes: `preview`, `track`, `sim` (SITL camera/gimbal simulator). Original 54 tracker tests still pass. |
 | New BT actions | `TrackTarget`, `ApproachOverhead`, `OrbitTarget`, `GeotagOverhead`, `DropPayload`, `ReleaseTargetLock`, `SetGimbalSearch`, `ReturnToLaunch` |
 | New BT conditions | `HumanDetected`, `TargetLocked`, `OverheadTarget`, `PayloadAvailable`, `VisionHealthy`, `FlightAvailable` (113 node types registered) |
 | Five missions (planner templates, auto-generated per drone from the KML) | 1 `human_track_rtl` · 2 `human_orbit` · 3 `human_geotag_resume` (default) · 4 `human_geotag_drop_resume` · 5 `swarm_coverage` |
 | GCS | Mission dropdown (5 rescue missions first, default remembered), trees generated automatically when a KML is loaded or the mission type changes, first tree previewed, "Assign all drones" |
-| Pi 5 GUI | `rescue_ws/scripts/as2_pi_launcher.py` (run `run_pi_launcher.sh`): GCS telemetry (serial port list + baud or UDP), mesh (LoRa serial or IP mesh/base station with fleet passphrase), Micro XRCE-DDS (UART/UDP), Start AERIXIS (core + rescue + logger + mission manager), camera (off/detect/track/sim), safety profile tab, live status tab, pairing token |
+| Pi 5 GUI | `aerixis/onboard_tools/as2_pi_launcher.py` (run `run_pi_launcher.sh`): GCS telemetry (serial port list + baud or UDP), mesh (LoRa serial or IP mesh/base station with fleet passphrase), Micro XRCE-DDS (UART/UDP), Start AERIXIS (core + rescue + logger + mission manager), camera (off/detect/track/sim), safety profile tab, live status tab, pairing token |
 | Onboard bring-up | `ros2 launch as2_rescue_runtime onboard.launch.py` (GNSS estimator, PID controller with tuned gains, behaviours, rescue nodes, track logger) |
 | GPS frame | Route node writes the staged KML plan origin into the AERIXIS estimator (`set_origin`) on the ground and verifies it on every leg — no manual origin entry |
 | Logging | Track log JSONL: operations, gimbal aim, guidance samples (gimbal yaw/pitch + aircraft position/speed while steering to nadir), geotags, payload outcomes |
-| SITL test | `rescue_ws/scripts/sitl_mission_test.sh <mission>` — PX4 SITL + full stack + simulated A8 + mission manager + mission |
+| SITL test | `aerixis/onboard_tools/sitl_mission_test.sh <mission>` — PX4 SITL + full stack + simulated A8 + mission manager + mission |
 
 ### Verified in PX4 SITL (v1.14.3, headless Gazebo, sample_field_mission.kml)
 | Mission | Result |
@@ -1887,7 +2739,7 @@ hardware validation. (3) Pi 5 Docker packaging.
 13. Mission-manager reconcile did not clear the rescue runtime's latched abort → now clears both on the ground.
 
 ### 2026-10-21 (later): new GCS interface and fixes found while flying it
-- New 6-step GCS interface (Connect → Readiness → Plan → Upload & start → Live → Logs), light/dark, see `custom_gcs/web/GUI-README.md`. Classic UI kept as `classic.html`.
+- New 6-step GCS interface (Connect → Readiness → Plan → Upload & start → Live → Logs), light/dark, see `aerixis_gcs/frontend/GUI-README.md`. Classic UI kept as `classic.html`.
 - Mission 3 started from the new GUI in SITL: SUCCESS, both people geotagged within ~0.5 m.
 - Fixed: GCS MAVLink receive loop fell behind the gateway (status timeouts); route-bundle checksum broke after the browser's JSON round trip (15.0 → 15), so no KML plan from the GUI could be staged; AERIXIS GPS estimator anchored the frame without subtracting the PX4 local position (frame shifted by however far the drone moved since PX4 boot) and could crash on `set_origin` before a GPS fix; survey legs kept the take-off yaw so the camera looked backwards on return lanes (now path-facing); geotag exclusion zone reduced 15 → 6 m with a 3 m duplicate check.
 
@@ -1903,7 +2755,7 @@ hardware validation. (3) Pi 5 Docker packaging.
 
 ## Deployment topology this design assumes
 
-- **Laptop:** the custom GCS only (`/home/prince/custom_gcs`). It plans missions, uploads
+- **Laptop:** the custom GCS only (`/home/prince/aerixis_gcs`). It plans missions, uploads
   them, and monitors. It has no AERIXIS installation and no ROS graph.
 - **Onboard computer (Raspberry Pi 5 16 GB):** all of AERIXIS, the rescue runtime, perception,
   the mission manager, and the mesh radio bridge.
@@ -1933,7 +2785,7 @@ hardware validation. (3) Pi 5 Docker packaging.
 | Overhead drop | `safety.py` overhead mode: verified envelope, mission authorization, nadir, centring, AGL bounds, horizontal alignment | Runtime core tests pass |
 | Operator payload | preflight load confirmation bound to the mission; drop reported as unverified | Runtime core tests pass |
 | Rescue runtime | 99 registered BT node types (was 96); `ReportPayloadOutcome`, `CenteredOnTarget`, `PayloadOperatorConfirmed` added | Catalog export confirms 99 |
-| Pi launcher | `rescue_ws/scripts/as2_pi_launcher.py` — GCS link, mesh link, FC link, camera mode | Written; not yet exercised on a Pi |
+| Pi launcher | `aerixis/onboard_tools/as2_pi_launcher.py` — GCS link, mesh link, FC link, camera mode | Written; not yet exercised on a Pi |
 | Track log | `track_logger.py` — JSONL flight log of gimbal aim, track acquire/loss, geotag, aircraft pose; size-capped rotation | Written; not yet run against live ROS |
 | Overlay build | `as2_rescue_planner`, `as2_rescue_runtime`, `as2_mission_manager`, `as2_rescue_perception` all build | `colcon build` finished 4 packages |
 
@@ -1960,6 +2812,237 @@ driver (2), mission manager (9), observer (1).
 8. **CLI default speed (5 m/s) exceeded its own 2 m/s limit**, and a missing altitude raised
    `TypeError`. Both fixed with clear errors.
 
+## 2026-11-18 — Pre-flight bug sweep (telemetry, onboard image, GCS)
+
+Live Pi logs, all test suites and two full SITL missions (PX4 1.16: human_geotag_resume and
+human_geotag_drop_resume, both SUCCESS: take-off, 2 overhead geotags, 1 payload drop at nadir+centred, RTL, land).
+
+Fixed in the GCS (aerixis_gcs, not a git repo; backups `*.before_radio_reopen_20261118`, `*.before_resend_20261118`):
+- Link thread could die (TypeError when "Close" raced a read) -> GCS never read the radio again. Loop is now crash-proof.
+- Strict pymavlink decoder fell behind for good after damaged bytes -> resyncing frame reader (31 vs 7 frames on a real capture).
+- Serial write had no timeout -> blocked forever when the radio stopped taking data. 0.3 s timeout, drop writes 1 s.
+- No reopen after a USB drop (radio came back as ttyUSB1). Reopens the SAME radio by its /dev/serial/by-id name only.
+- Radio RPC sent each request once; one lost chunk failed Start/Cancel/Upload after 25 s. Same-request resend until the
+  deadline; RadioRelay's reply cache keeps every command exactly-once (tests/test_radio_resend.py).
+- Misleading "Default mode: OFFBOARD" start-up log line.
+
+Fixed onboard (image pi5-v1.1.7-quick10 on the Pi; rollback tag quick9):
+- Gateway 29 % -> 19 % of a core: 12.5 Hz pose/twist streams (rescue/in/*_slow), 25 Hz poll (4 reply frames), 10 Hz output.
+- Runtime failsafe_flags probe asked under /fmu and /<drone>/fmu; the unanswered one warned "no answer ... fallback"
+  20 s later and kept asking. Probe cancel() once one prefix answers (test_px4_compat TwoPrefixes).
+- "SurveyWaypoint failed: PREEMPTED by ..." (normal hand-over to a detection) logged at WARN and relayed to the GCS:
+  now INFO "handed over to ...".
+
+Prepared, needs the user's sudo on the Pi: docker/raspberrypi5/install_time_hold_pi.sh (Pi has no RTC; the clock
+jumped +10 min after the stack started; a jump in flight can age fresh FC data -> readiness lost -> abort).
+
+Not software (must be fixed before flight): Pi supply 4.84-4.99 V, firmware sees a 900 mA non-PD source, 6
+power-on resets on 2026-11-18 (power_reset=0); A8 gimbal "motors not responding" at start-up (tracker exits, retries
+every 40 s); PX4 preflight FAIL / RTL while disarmed indoors (no GPS fix). Known minor: a8_tracker_bridge needs
+SIGKILL on camera restarts under Pi load (exits in 0.3 s on the laptop).
+
+## 2026-11-18 (late) — "Mission manager connects, then disconnects" over the radio
+
+Pi image pi5-v1.1.7-quick13 (quick10 + 11 relay repeats identical reply frames, 12 gateway paces reply frames
+0.1 s on a radio, 13 gateway reopens the radio after a USB drop). Causes found, in order of impact:
+1. GCS fleet.py: ONE missed status poll set the aircraft to ERROR and stopped polling it for 15 s. Now it stays
+   CONNECTED (STALE after 6 s) through 2 misses; ERROR + 15 s back-off only after 3 in a row (tests/test_fleet_misses.py).
+2. Onboard gateway never reopened the radio after it dropped off the Pi's USB (came back as ttyUSB1): deaf until a
+   restart, 25 error lines/s. Now pymavlink autoreconnect + _radio_lost() reopen by the by-id path (test_radio_reopen.py).
+3. Lost reply chunks could not be filled: RadioRelay re-encoded repeats (new transfer id). Now it repeats the same
+   frames and the GCS merges them; GCS resends on a stalled reply (1.5 s) and a lost status request once (2.5 s);
+   status limit 9 s, a silent aircraft still frees the radio after ~5.5 s.
+Measured after the fixes: GCS showed CONNECTED for 2 min (2 short STALE samples), 19/20 polls OK. Direct radio
+tests: small frames ~100 %, 262-byte reply frames 14-15/15. Root hardware issue unchanged: Pi supply 4.84-5.15 V on
+a 900 mA non-PD source; the Pi's radio USB chip timed out (22:31) and dropped off USB (22:37).
+Range (outdoors failed, 2-10 m hall worked): each radio status was ~1300 B compressed = 8 chunks, all needed.
+quick14: mission manager sends ros.links only when its stable part changes (links_key cursor 'lk', live values
+age_s/hdop/vdop/eph/epv/fps/gimbal angles in links_live); GCS merge rebuilds it. Delta status 1327 -> 891 B
+(8 -> 5 chunks). Backward compatible both ways. Measured: 30/30 CONNECTED, 20/20 polls in 90 s.
+
+## 2026-11-19 — New 5 A Pi supply checked; GCS "not answering" between polls; planner map shows the drones
+
+**Supply.** After the switch to a "5.1 V / 5 A" supply the Pi still reports no USB-PD negotiation
+(`usbpd_power_data_objects` all zero), `max_current` 0x384 = 900 mA and `usb_max_current_enable=0`: the firmware
+keeps the USB ports (telemetry radio) at the 600 mA limit. EXT5V measured 4.80-4.91 V at the board. At 00:28:20 the
+radio's CP2102 dropped off USB for 77 s (`device disconnected`, back as ttyUSB1 with `failed set request 0x12
+status: -110`) while the Pi stayed up: every status poll failed in that window. Fix on the Pi (user, sudo):
+`usb_max_current_enable=1` under `[all]` in /boot/firmware/config.txt (only with a real 5 A supply), shorter/thicker
+5 V leads or a 5.2 V setting. (The 00:31 reboot was the user unplugging power, not a reset.)
+
+**GCS (aerixis_gcs, backups `*.before_fresh15_20261119`, `*.before_rxcount_20261119`).**
+- `fleet.py`: `FRESH_S = 15` (was 6 s). On the radio one lost poll already pushed the status age past 6 s, the
+  snapshot said STALE and every page showed the aircraft as "not answering" (16 of 40 bench samples) although the
+  3-miss tolerance kept it CONNECTED. The age stays visible; the aircraft re-checks fresh ground state itself
+  before reconcile/start (engine.reconcile_ground, manager.reconcile).
+- `mavlink_bridge.py`: radio RX bytes/frames are counted (Links page showed 0 KB received on serial; old bug).
+- `page-plan.js` + `mapview.js` (backups `*.before_drones_20261119`): drone icons on the Plan map (they were only on
+  Live); the first GPS fix centres the map on the drones once (not over a loaded area or while drawing); a
+  "Show the drones" map button; a note per drone ("no GPS position yet (none · 0 sat …)"). Indoors there is no fix,
+  so no icon - the drone only sends latitude/longitude (`rescue.gps`) with a valid fix.
+- Tests: 61 passed (+ Freshness x2, RX counter in test_radio_reopen).
+
+**Onboard (status_delta.py) = quick15, deployed 00:49 (image 4f279c6014ca; rollback: tag quick14 as pi5 + ./aerixis restart).** `sats`, `lock_state`, `locked`, `label`,
+`suppressed` are live link values: outdoors the satellite count changes every few seconds and the lock flips while
+tracking, so nearly every reply resent the whole links block (7-11 chunks instead of 6). +55 B per reply.
+Manager tests 23 passed. Deploy: scratchpad quick15/deploy_quick15.sh (`switch` argument retags + restarts).
+
+**Measured after the GCS restart (bench, onboard quick14):** 58/58 polls OK in 150 s, telemetry gaps <= 0.6 s;
+an earlier 2-minute window had 12/20 with replies missing entirely (radio silent; drone answered locally in 0.4 s).
+After quick15: 20 repeat polls on the Pi while the tracker went SEARCHING -> LOCKED: links block resent 0 times,
+every reply 918-963 B = 6 chunks. Over the radio 16/20 OK in 2 min: one ~30 s radio silence (00:52:24-00:52:53, no USB
+event, drone answering locally) - still open, next step is the USB current setting above.
+
+## 2026-11-19 (01:20) — Mission manager dead after the Pi restarts away from Wi-Fi: the Pi clock (quick16)
+
+**Symptom.** Drone moved away from the hotspot (Pi restarted ~01:00 on the way): MAVLink telemetry fine (0.9 Hz,
+<1 s gaps), every mission-manager poll FAIL with no reply chunk at all - still failing with the drone 15 cm from the
+GCS radio. Not range.
+
+**Cause.** No time source on the Pi in the field (no RTC battery, no internet): aerixis-time.service waited 40 s,
+`synchronized=no`, held the clock at the last saved time (00:32 while the real time was 01:00): **30 min behind**.
+radio.py `Receiver.accept` drops every frame unless `now <= expires <= now + 301` (sender clock + 60 s TTL), so the
+relay silently discarded every authentic GCS request. This is also the likely reason behind "in the hall it works,
+outside mission manager error": in the hall the Pi boots with hotspot internet time.
+
+**Fix (quick16, deployed 01:19, image 768d6daad29c; rollback quick15).** `radio.authentic_expiry()` (HMAC-checked
+expiry, any clock) in radio.py and the GCS copy radio_codec.py; `RadioRelay.follow_clock()` (identical in both
+radio_rpc.py copies): an authentic frame outside the window sets the relay clock to the GCS's (expires - 60);
+replies are stamped with that clock. Replay guard: never to a GCS time at or before the newest one seen, kept in
+`radio_clock.json` next to the pairing token (saved every >= 30 s of GCS time). Gateway passes the file and logs
+"Radio clock now follows the GCS: moved +N s" (WARN, reaches the GCS log). Tests: test_radio_clock.py in both
+(behind 4.5 days, ahead 10 min, recorded start replayed after a reboot does not run, forged frame ignored).
+Runtime 266 + gateway 26 + GCS 65 passed (mesh/gateway tests need the user site, no PYTHONNOUSERSITE).
+Measured on the drone, clock still 30 min behind: CONNECTED 16 s after restart, 30/30 CONNECTED, 18/20 polls in 90 s.
+
+**Still open.** The rest of the onboard stack still runs on the wrong wall clock (log times, server_time 30 min off);
+an RTC battery on the Pi 5 J5 connector (or GPS time from PX4) would give the Pi real time at every boot.
+Also seen 01:06-01:09: 9 arm/disarm cycles through the GCS (last_command "Command 400: accepted"), each ending
+"AERIXIS control stopped: No fresh controller command" -> DISARM.
+
+## 2026-11-19 (01:40) — "Connects, disconnects, unable to upload" over the radio (quick17 + GCS)
+
+The 01:26 upload DID stage onboard ("Mission received, checksum verified and node schema validated", VALIDATED),
+but the GCS never got the reply and reported failure; retries failed. Four causes (QGC works on the same radio
+because MAVLink re-requests only the one lost parameter/mission item; our link needed every chunk):
+1. GCS RadioClient re-encoded a resend under a NEW transfer id: a big upload restarted from zero each try, one
+   lost chunk per try = never complete. Now the SAME frames are resent (new ones only near the 60 s TTL).
+2. RadioRelay only recognised a repeat once the whole re-upload had arrived; Receiver ignores a completed transfer.
+   Now a frame of a completed transfer is answered from the reply cache (at most every 2 s). Both relay copies.
+3. fleet.command fetched a FULL status (~11 chunks) as identity check before every command; often failed, so the
+   command was never sent. Skipped on the radio (signed per-drone requests + relay drone_id check); HTTP keeps it.
+4. During a command the radio stays held (unchanged on purpose: releasing it let status chunks reset the
+   command's stall timer); 1-3 make uploads short.
+Tests (fail on the old code, pass now): UploadTests (every 5th uplink frame lost; lost reply + every resend
+losing a frame), RelayRepeats, CommandPath. Runtime 267, gateway 26, GCS 73 passed.
+Deployed: Pi pi5-v1.1.7-quick17 (635bd0834953, = quick16 + radio_rpc.py; rollback quick16), GCS restarted 01:38.
+After: CONNECTED again; remaining zero-chunk failures coincide with the Pi radio's USB stalling
+(`cp210x ttyUSB0: failed set request 0x12 status: -110`, 01:39) - Pi USB current still capped (see 00:28 entry).
+
+## 2026-11-19 (02:00) — GCS link moved to the SIYI IP bridge (MK15 air unit -> HM30 ground unit)
+
+Drone: MK15 air unit + A8 mini + Pi eth0 on one switch (the MK15 air unit pairs with the user's HM30 ground unit;
+video already worked). Laptop: HM30 ground unit Ethernet -> enp7s0, NetworkManager profile `siyi` =
+192.168.144.30/24 (user ran nmcli). Pi reachable over it at 192.168.144.20 (host key = the known Pi; eth0 MAC
+88:a2:9e:xx:xx:xx), RTT ~1.8 ms. No new code: Pi `pi_launcher.json` gcs_mode serial -> udp, gcs_host 192.168.144.30,
+gcs_port 14551 (backup pi_launcher.json.before_siyi_udp_20261119 in /data/.config/as2); gateway listens on 14550.
+GCS Connect -> UDP host 192.168.144.20 port 14550 listen 14551.
+Measured 90 s: 354/354 CONNECTED, 20/20 polls, status refresh every 2.5 s (= poll interval), 0 corrupted bytes.
+In UDP mode the 915 MHz radio is not used (one GCS link at a time; dual-link would need new code).
+Back to the radio: Pi panel GCS link -> Radio (serial), or restore the backup + ./aerixis restart.
+Pi time from the laptop (02:25): docker/raspberrypi5/install_time_hold_pi.sh boot helper now takes the GCS
+laptop's clock from the GCS web server's Date header (http://192.168.144.30:8765/api/ports, override in
+/etc/default/aerixis-time) when there is no internet time after 5 s; only forward (60 s slack); touches
+/var/lib/systemd/timesync/clock so the next source-less boot starts closer. Nothing installed on the laptop, but
+the GCS must run with --web-host 0.0.0.0 (server.py default is 127.0.0.1). Helper tested with stubs: internet,
+GCS (set to the laptop second), GCS 1 day old (refused), neither (40 s, unchanged). Copied to the Pi ~/ (old copy
+~/install_time_hold_pi.sh.before_gcs_time); the user installs it with sudo. The relay clock-follow (quick16)
+stays as the safety net.
+
+## 2026-11-19 (02:50) — GCS: link quality %, link speed, tree upload progress
+
+- Link quality per aircraft from MAVLink sequence numbers (mavlink_bridge `_handle`: gap per component = lost
+  packets; not after >5 s silence or for gaps >=128), last 10 s; 0 % when nothing for 3 s; `systems[sid]`
+  link_pct/link_rx/link_lost and `state.link_quality` = weakest aircraft. Measures drone->GCS (downlink).
+- RadioClient.progress(): the last upload/command over the link (not status polls): frames/bytes sent, raw tree
+  size, speed, try, phase queued/sending/waiting/done/failed, reply chunks; in `traffic.fleet_progress`.
+- UI (shared/ui, gui1+gui2): top bar "Link 98% · ↓0.8 ↑0.1 KB/s · 1/1 aircraft" (dot green >=80, amber >=40,
+  red below); Connect card rows "Link quality" (bar, %, lost of total in 10 s, per system when several) and
+  "Speed ↓ / ↑" (was "Traffic"); Upload card: determinate bar + line while sending, "validating onboard",
+  result kept 30 s. Backups *.before_linkq_20261119 / *.before_progress_20261119.
+- Tests: tests/test_link_quality.py (every 10th packet lost = 90 %, clean 100 %, silence 0 %, upload progress).
+  GCS 77 passed. Checked in the browser on the SIYI link: 100 %, 0 lost of 86; Upload bar with a sample entry.
+
+## 2026-11-19 (02:40) — Connect page: Field link = Radio (serial) or Ethernet (UDP)
+
+page-connect.js (backup .before_eth_20261119): mode button "Field radio" -> "Field link"; in Field mode a second
+switch Radio (serial) | Ethernet (UDP). Ethernet fields: Drone IP address (default 192.168.144.20), Drone port
+(14550), GCS listen port (14551), kept in prefs (ethHost/ethPort/ethListen/fieldLink), separate from the
+simulation's UDP settings; IPv4 checked before Open link. The form follows the link that is really open (first
+update), help text and Connection chain ("Ethernet link (UDP)") follow the choice. Checked in the browser: opened
+the SIYI link from the button (UDP 192.168.144.20:14550, 100 %, mission manager answering), switch toggles fields.
+Seen 02:36:40-02:38:12: SIYI path down ~90 s (Pi up, unreachable on 192.168.144.20), GCS showed 0 % / no
+heartbeat and recovered by itself (UDP needs no reconnect).
+Cause (NetworkManager log): the LAPTOP Ethernet to the HM30 flapped - 13 carrier events 02:35-02:39, 40 at
+02:44-02:52 (user: cable pulled by mistake); Open link during a flap cannot work, the link returns by itself.
+Risk: laptop profile netplan-enp7s0 = 192.168.1.10 = the FC's address, same autoconnect priority (0) as `siyi`;
+on the SIYI bridge it would clash with the FC. Fix (user, sudo): nmcli con modify siyi connection.autoconnect-priority 10.
+
+## 2026-11-19 (03:00) — Drone camera in a laptop window over the SIYI link
+
+aerixis_gcs/tools/camera_window.sh: GStreamer rtspsrc latency=0 drop-on-latency ! rtph264depay ! h264parse !
+vah264dec (avdec_h264 fallback) ! autovideosink sync=false; A8 rtsp://192.168.144.25:8554/main.264 = H.264
+High 1280x720 30 fps. Read-only (never the A8 control port UDP 37260 - the Pi tracker's gimbal channel).
+Retries when the link drops; closing the window stops it. Headless test: 224 frames / 10 s, 0 dropped, ~3 % CPU.
+Telemetry stayed 100 % with the stream open; Pi tracker fps A/B (29.3/10.3 without, 20.1/12.0 with) shows no
+consistent effect (it swings 7-42 fps by itself). Laptop Ethernet to the HM30 dropped again 5x after 03:00
+(loose plug); telemetry and video both resumed by themselves.
+
+## 2026-11-19 (03:15) — Laptop<->HM30 Ethernet flapping = gigabit downshift; faster recovery after a drop
+
+Kernel (r8169): "Downshift occurred from negotiated speed 1Gbps to actual speed 100Mbps, check cabling!" then
+Link Up 100Mbps (downshifted) / Link Down every 5-7 s (03:08:34-03:09:27, 10 changes): the HM30 Ethernet cable
+has 2 pairs (100 Mbit), the laptop keeps trying gigabit. Fix (user, sudo): siyi profile advertises only 100/full
+(auto-negotiate yes, speed 100, duplex full) + autoconnect-priority 10.
+GCS (backups *.before_kick_20261119): Fleet.kick() clears the 15 s back-off of ERROR/DISCONNECTED aircraft; called
+by /api/connect (Open link) and by the bridge when an aircraft's packets resume after > 5 s silence
+(MavlinkBridge.on_link_back). Tests: Kick, link-back hook. GCS 88 passed; after restart mission manager
+CONNECTED 4 s after Open link.
+
+## 2026-11-19 (03:45) — Telemetry down: laptop<->HM30 Ethernet failing; GCS moved to hotspot Wi-Fi meanwhile
+
+Laptop enp7s0 drops: 3 (01:50-02:35), 26 (02:35-03:05), 60 (03:05-03:38), 18 in 4 min (03:38-03:42); now up and
+down within the same second. Drone side fine: Pi eth0 0 drops since 02:00 (100 Mbit), A8 and both SIYI units
+(192.168.144.11/.12) answer the Pi, only the laptop (.30) is unreachable -> laptop<->HM30 cable/plug/port.
+`siyi` profile set without sudo (polkit allowed): autoconnect-priority 10, autoneg yes, 100/full - applies at the
+next activation (needs the link up for a moment). Stopgap: the gateway (udpin) answers the last sender, so the
+GCS now uses UDP 10.25.211.84:14550 (Pi on the same hotspot, host key + MAC verified): connected in 1 s, 10/10.
+Pi rebooted 03:31 with internet time (no-internet clock test still open); 915 radio unplugged at both ends.
+
+## 2026-11-20 — Laptop<->HM30 Ethernet flapping solved: Energy-Efficient Ethernet off
+
+The HM30 worked on another laptop and this laptop's port worked on other devices: the pair failed. Laptop NIC =
+Realtek RTL8111/8168 (r8169). Forcing 100/half without autoneg did not hold (the PHY renegotiates after each drop).
+`sudo ethtool --set-eee enp7s0 eee off` (downshift tunable not supported) -> 0 drops in 60 s, Pi 192.168.144.20
+at ~2 ms, GCS UDP 192.168.144.20:14550 link 100 %, mission manager CONNECTED. Lost at reboot unless the udev rule
+/etc/udev/rules.d/90-enp7s0-eee-off.rules is added (user, sudo).
+
+## 2026-11-20 (21:30) — GCS finds and follows the drone; no IP typing
+
+Problem: the browser kept "Drone IP" = 192.168.144.30 (the laptop itself), Open link connected the GCS to itself;
+after a GCS restart the field link stayed closed; a wrong target still showed "link 100 %" (the drone sends its
+telemetry to the laptop anyway) while every request went nowhere (mission manager ERROR).
+GCS (backups *.before_ownip / before_find / before_follow_20261120):
+- connect() refuses the laptop's own addresses with "... is THIS laptop's own address; the drone is 192.168.144.20".
+- last field link saved (config/last_field_link.json) and reopened at server start.
+- MavlinkBridge._follow_drone: UDP field link moves to the address the drone's heartbeats come from (3 heartbeats,
+  configured address silent 5 s; saved + fleet.kick). Live: wrong .99 -> moved to .20 in 2 s, mission manager in 3 s.
+- /api/drones/find (onboard panels :8090 on every laptop network, labelled by the laptop connection, HM30 cable
+  first) + Connect page "Find drone" list with Connect buttons; auto-connect when no heartbeat 6 s and exactly one
+  wired drone. Networks card (/api/networks) names each laptop connection and marks the telemetry one.
+Laptop HM30 Ethernet now via USB-C LAN (r8152) profile siyi-usb 192.168.144.30. GCS tests 93 passed.
+v1.1.8 onboard build FAILED at apt (hotspot 294 B/s); Pi still on quick17 (has every fix).
+
 ## Still open — must not be represented as complete
 
 1. **Hardware validation.** No A8 stream, gimbal SDK, servo or Pi thermal test has been run.
@@ -1969,7 +3052,7 @@ driver (2), mission manager (9), observer (1).
    are proven only against synthetic evidence.
 3. **`path_clear` defaults to false.** The planner validates geometry, not obstacles. Until an
    operator asserts a checked corridor, coverage legs are refused. That is intentional.
-4. **Laptop-local tree execution still exists** in `custom_gcs/server.py`
+4. **Laptop-local tree execution still exists** in `aerixis_gcs/backend/server.py`
    (`run_behavior_tree` / `_prepare_behavior_tree`). It contradicts the radio-only topology and
    should be removed or gated before deployment.
 5. **JavaScript not syntax-checked** — `node` is not installed in this environment. All eight
@@ -2004,6 +3087,70 @@ cd /home/prince/aerostack2/rescue_ws
 
 ```bash
 source /opt/ros/humble/setup.bash && source install/setup.bash
-export PYTHONPATH=$PWD/rescue_ws/src/as2_rescue_planner:$PWD/rescue_ws/src/as2_rescue_runtime:$PWD/rescue_ws/src/as2_mission_manager:$PYTHONPATH
-python3 -m pytest rescue_ws/src/as2_rescue_planner/test rescue_ws/src/as2_rescue_runtime/test rescue_ws/src/as2_mission_manager/test -q
+export PYTHONPATH=$PWD/aerixis/mission_planning/as2_rescue_planner:$PWD/aerixis/rescue_actions/as2_rescue_runtime:$PWD/aerixis/mission_manager/as2_mission_manager:$PYTHONPATH
+python3 -m pytest aerixis/mission_planning/as2_rescue_planner/test aerixis/rescue_actions/as2_rescue_runtime/test aerixis/mission_manager/as2_mission_manager/test -q
 ```
+
+## 2026-11-20 — Real drone: take-off fails and disarms on every mission after the first (fixed, image quick18)
+- Symptom: arm OK, then "Control mode not established", "AERIXIS control stopped: No fresh controller command",
+  PX4 leaves Offboard (shows as Position mode), mission FAILURE, auto-disarm.
+- Cause: `ControllerHandler::platformInfoCallback` reset `control_mode_established_` on disarm/offboard loss but kept
+  `control_mode_in_/out_`, so controller/info still reported POSITION. The take-off motion handler compares against that
+  and skipped `set_control_mode`, so the controller never ran.
+- Fix: `framework/as2_motion_controller/src/controller_handler.cpp` also resets both modes to UNSET.
+- Test: `ReportedModeIsClearedWhenDisarmed` in `tests/as2_motion_controller_gtest.cpp` (fails without the fix, 6/6 pass with it).
+- Pi: built in a temp container from quick17, committed as `as2-rescue-onboard:pi5-v1.1.7-quick18`, tagged `pi5`
+  (quick17 kept for rollback: `docker tag as2-rescue-onboard:pi5-v1.1.7-quick17 as2-rescue-onboard:pi5 && docker compose up -d --force-recreate`).
+- Still to verify: a real take-off, twice in a row without rebooting the Pi.
+
+## 2026-11-21 — Real drone: take-off aborted AIRCRAFT_UNSTABLE on the ground, 2.8 s after arming (fixed, image quick19)
+- quick18 worked (take-off now requests POSITION mode). The next stop: `ABORT AIRCRAFT_UNSTABLE: tilt=0.27 tilt_rate=55.6
+  vibration=10.3` (second try: tilt 0.36, tilt_rate 23, vibration 7.7) with the drone level on the ground, motors spooling up.
+  Chain: abort -> emergency stop -> Offboard dropped (POSCTL) -> land/recovery fail -> PX4 disarms.
+- Cause: the stability check used ONE raw gyro sample (motor vibration noise) and the raw accelerometer spread, which is
+  high on the ground at spool-up.
+- Fix: `runtime_node.rate_estimate` = mean gyro over 0.3 s for tilt/body rate; `safety.py` treats TAKING_OFF slower
+  than 0.3 m/s as ground contact for vibration (tilt and rates still checked). Tests: `test/test_takeoff_spool_up.py` (6).
+- Runtime suite: 270 passed, 2 failed (test_avoidance_layer head-on bend + auto-coordinated pick) — they fail
+  without this change too.
+- Pi: quick19 = quick18 + runtime_node.py/safety.py; tagged pi5 (quick18 kept). Still to verify: a real take-off.
+
+## 2026-11-21 (later) — Real drone: took off to ~1.5 m, aborted AIRCRAFT_UNSTABLE, then hovered in PX4 hold
+- quick19 worked on the ground. In the air the abort was vibration only: `tilt=1.2-1.5 tilt_rate=2.5-3.6
+  vibration=8.9-9.0` at 0.9-1.5 m climbing 0.35 m/s, i.e. a stable climb.
+- Fix 1 (runtime, `safety.py`): `max_vibration_rms` 6 -> 20 (only a shaking airframe, ~2 g; loss of control shows in
+  tilt/rates). Tests: test_takeoff_spool_up.py (stable climb at 9.0 does not abort; 25 does), test_core updated.
+  Runtime suite 271 passed, same 2 unrelated avoidance failures.
+- Why it hovered: TakeoffBehavior sends EMERGENCY on any non-success end; the pixhawk platform then revokes
+  Offboard and commands PX4 LOITER, so the mission's return/land is rejected ("platform is not flying").
+- Fix 2 (source only, `takeoff_behavior.cpp`): a cancelled (ABORTED) take-off sends TOOK_OFF and hovers under AERIXIS
+  control; FAILURE still sends EMERGENCY. SITL (gazebo, direct ROS calls): cancel -> FLYING and LAND accepted; the sim
+  drone never left the ground in that setup, so in-air hold + land is NOT yet verified. Not on the Pi.
+- Found: `launch/sim.sh start` runs the onboard stack on ROS domain 0 (not 37): it can mix with a real drone on
+  the same network. Only run the sim with the Pi off until fixed.
+
+## 2026-11-21 (later) — AERIXIS stability limits relaxed to "real loss of control only" (source; not on the Pi yet)
+- User: take-off then land, Offboard -> Position hold; AERIXIS limits too strict, match Aerostack2.
+- Aerostack2 has no tilt/rate/vibration abort. AERIXIS keeps one only for a real failure:
+  `max_tilt_deg` 30 -> 60 (PX4 FD_FAIL_R/P default), `max_body_rate_dps` 45 -> 180 (mean gyro 0.3 s),
+  vibration no longer aborts (`vibration_aborts=False`; unknown vibration no longer withdraws readiness);
+  runtime warns every 10 s in the air above `vibration_warn_rms` 6 ("check propellers, motors, FC mount").
+- Why Offboard -> Position hold: an AERIXIS abort cancels the take-off -> TakeoffBehavior sends EMERGENCY ->
+  the pixhawk platform revokes Offboard and commands PX4 LOITER. Fix 2 (cancel -> hover under AERIXIS) is in the
+  source, only partly verified in SITL, not deployed.
+- Tests: test_takeoff_spool_up.py 10 tests; runtime suite 275 passed, same 2 avoidance failures (one earlier run
+  crashed inside a ROS test, rerun clean).
+
+## 2026-11-21 (afternoon) — Today's flight log, take-off speed 1.0 m/s, image quick20 on the Pi
+- Pi ran quick19. Flight 14:15: climb to ~1.7 m in 11 s, then `ABORT AIRCRAFT_UNSTABLE tilt=1.06 rate=4.8
+  vibration=8.2` (old limit 6) -> TakeoffBehavior EMERGENCY -> AERIXIS revoked Offboard + PX4 LOITER (Position
+  hold) -> ReturnToLaunch rejected ("platform is not flying") -> hovered ~95 s until landed by hand.
+  Also: fc_guardian saw no PX4 vehicle_status for up to 13.3 s while hovering, and short FC data gaps after
+  landing (Pi <-> FC link to check).
+- User: a pilot in Position mode pushes 50 % throttle and it leaves the ground at once; the AERIXIS take-off
+  creeps up and shakes on the ground. Planner (both copies, identical): `TAKEOFF_SPEED_MPS = 1.0` (was 0.5;
+  Aerostack2 examples use 1.0). Test test_every_takeoff_climbs_at_one_metre_per_second; planner 92 passed,
+  GCS 93 passed. Takes effect for missions planned after the GCS restarts.
+- quick20 = quick19 + relaxed limits (runtime_node.py, safety.py) + take-off cancel fix (as2_behaviors_motion
+  rebuilt on the Pi, 14 min). Tagged pi5 at ~15:57 while disarmed; healthy, FC connected. quick19 kept.
+- Not verified yet: a real flight on quick20; the cancel -> hover -> return/land path in the air.

@@ -1,0 +1,316 @@
+/* stamp: AERIXIS Mission Control · redesign 2026-11-07 after Hallmark (github.com/nutlope/hallmark) rules, applied by hand
+   shape: operations console (not a landing page) · posture: restrained, one accent (cobalt), state colours only for state
+   type: IBM Plex Sans (display + body, 400/600) + IBM Plex Mono outlier for figures and logs · surfaces: paper, hairline,
+   tinted well, card (border, no glow, no blur, no gradient) · motion: opacity/transform only, reduced-motion respected.
+   Loaded after gcs.css: layout and every feature stay; this layer replaces the look. Remove its <link> to go back. */
+
+/* ---------- tokens ---------- */
+:root{
+  --font-display:"IBM Plex Sans",ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  --font-body:"IBM Plex Sans",ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  --font-outlier:"IBM Plex Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
+  --text-display:28px;--text-title:17px;--text-lead:15px;--text-md:14px;--text-sm:12.5px;--text-xs:11.5px;
+  --space-3xs:2px;--space-2xs:4px;--space-xs:8px;--space-sm:12px;--space-md:16px;--space-lg:24px;--space-xl:40px;
+  --radius-card:10px;--radius-input:8px;--radius-pill:999px;
+  --dur-micro:120ms;--dur-short:220ms;--ease-out:cubic-bezier(.2,.8,.2,1);
+
+  /* light paper */
+  --color-paper:oklch(97.4% .005 250);
+  --color-surface:oklch(99.6% .002 250);
+  --color-raised:oklch(100% 0 0);
+  --color-well:oklch(94.6% .008 250);
+  --color-ink:oklch(22% .02 258);
+  --color-ink-2:oklch(42% .02 258);
+  --color-ink-3:oklch(56% .016 258);
+  --color-line:oklch(88.5% .01 255);
+  --color-line-2:oklch(92.5% .008 255);
+  --color-accent:oklch(51% .165 258);
+  --color-accent-ink:oklch(99% 0 0);
+  --color-accent-wash:oklch(94% .035 258);
+  --color-ok:oklch(52% .13 155);--color-warn:oklch(62% .14 70);--color-bad:oklch(55% .19 25);
+  --color-focus:oklch(58% .18 258);
+  --color-side:oklch(21% .025 258);--color-side-2:oklch(27% .028 258);--color-side-ink:oklch(93% .01 255);
+  --color-side-ink-2:oklch(72% .02 255);--color-side-line:oklch(33% .025 258);
+  --shadow-1:0 1px 2px oklch(25% .02 258 / .06),0 8px 24px -14px oklch(25% .03 258 / .22);
+
+  /* old variable names, now mapped onto the tokens (gcs.css reads these everywhere) */
+  --font:var(--font-body);--mono:var(--font-outlier);
+  --r:var(--radius-card);--r-sm:var(--radius-input);--gap:var(--space-md);
+  --bg:var(--color-paper);--tints:none;--base:none;--backdrop:none;
+  --glass:var(--color-surface);--glass-2:var(--color-paper);--glass-3:var(--color-raised);--panel:var(--color-raised);
+  --edge:var(--color-line);--line:var(--color-line);--line-2:var(--color-line-2);
+  --shine:0 0 0 transparent;--shadow:var(--shadow-1);
+  --text:var(--color-ink);--muted:var(--color-ink-2);--faint:var(--color-ink-3);
+  --ok:var(--color-ok);--warn:var(--color-warn);--bad:var(--color-bad);--idle:var(--color-ink-3);
+  --side-bg:var(--color-side);
+}
+:root[data-theme=dark]{
+  --color-paper:oklch(19.5% .018 258);
+  --color-surface:oklch(23% .02 258);
+  --color-raised:oklch(26% .022 258);
+  --color-well:oklch(21.5% .02 258);
+  --color-ink:oklch(94.5% .008 255);
+  --color-ink-2:oklch(78% .015 255);
+  --color-ink-3:oklch(64% .018 255);
+  --color-line:oklch(33% .02 258);
+  --color-line-2:oklch(28% .02 258);
+  --color-accent:oklch(72% .13 252);
+  --color-accent-ink:oklch(18% .03 258);
+  --color-accent-wash:oklch(30% .06 258);
+  --color-ok:oklch(74% .14 155);--color-warn:oklch(80% .13 75);--color-bad:oklch(70% .16 25);
+  --color-focus:oklch(76% .13 252);
+  --color-side:oklch(16.5% .02 258);--color-side-2:oklch(23% .024 258);--color-side-line:oklch(28% .022 258);
+  --shadow-1:0 12px 30px -18px oklch(5% .02 258 / .7);
+}
+:root[data-theme=dark][data-shade=midnight]{
+  --color-paper:oklch(14.5% .02 260);
+  --color-surface:oklch(18% .022 260);
+  --color-raised:oklch(21% .024 260);
+  --color-well:oklch(16.5% .02 260);
+  --color-line:oklch(28% .024 260);
+  --color-line-2:oklch(23% .022 260);
+  --color-side:oklch(12.5% .02 260);--color-side-2:oklch(19% .025 260);--color-side-line:oklch(24% .024 260);
+}
+/* Accent: one colour by default (Hallmark "restrained"); a chosen accent from Appearance replaces it. */
+:root{--accent:var(--color-accent);--page:var(--color-accent);--on-accent:var(--color-accent-ink)}
+:root[data-accent=single]{--color-accent:var(--theme-accent)}
+
+/* One accent (Hallmark default or a chosen colour): pages, nav items and cards drop their own colours.
+   Multicolour (Appearance) keeps one colour per page. */
+:root:is([data-accent=hallmark],[data-accent=single]) [style*="--accent"]{--accent:var(--color-accent)!important}
+:root:is([data-accent=hallmark],[data-accent=single]) [style*="--page"]{--page:var(--color-accent)!important}
+:root:is([data-accent=hallmark],[data-accent=single]) :is(.step,[style*="--step"]){--step:var(--color-accent)!important}
+:root:is([data-accent=hallmark],[data-accent=single]) :is(.card,.glass-dialog,.hop,.dc,[class^="c-"],[class*=" c-"]){--c:var(--color-accent)!important}
+:root:is([data-accent=hallmark],[data-accent=single]) .mission-list .mrow{--m:var(--color-accent)!important}
+:root[data-accent=multi] :is(.card,.glass-dialog,.hop,.dc,[class^="c-"],[class*=" c-"]){--c:var(--accent)!important}
+
+/* ---------- base ---------- */
+html,body{overflow-x:clip}
+body{font:400 var(--text-md)/1.5 var(--font-body);background:var(--color-paper);color:var(--color-ink);
+  font-synthesis:none;font-feature-settings:"tnum" 1;-webkit-font-smoothing:antialiased}
+*{backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
+h1,h2,h3,h4{font-family:var(--font-display);font-weight:600;letter-spacing:-.01em;text-wrap:balance}
+p{text-wrap:pretty}
+.mono,code,pre,.log,.kv,textarea.code{font-family:var(--font-outlier)}
+:focus-visible{outline:2px solid var(--color-focus);outline-offset:2px}
+::selection{background:var(--color-accent-wash)}
+a{color:var(--color-accent);text-underline-offset:2px}
+
+/* Labels: body face a step smaller, sentence case, untracked (no tracked capitals). */
+.kicker,.nav-label,.side-kicker,.crumbs small,.brand small,.card-head h3,.sp-kicker,.section-title,
+.ar-head,.oc-step,.simov-label,.fc-label,.go-gh,.mt-head,.table th,.ai-drow.head,.ai-trow.head,.em-why{
+  text-transform:none!important;letter-spacing:0!important}
+.kicker{font:600 var(--text-sm)/1.4 var(--font-body);color:var(--color-ink-2)}
+.nav-label,.side-kicker{font:600 var(--text-xs)/1.4 var(--font-body);color:var(--color-side-ink-2);padding-top:var(--space-md)}
+
+/* ---------- sidebar: solid ink, one accent rule on the current page ---------- */
+.side{background:var(--color-side);border-right:1px solid var(--color-side-line);box-shadow:none}
+.brand:hover{background:var(--color-side-2);border-color:transparent}
+.brand small{font:400 var(--text-xs) var(--font-body);color:var(--color-side-ink-2)}
+#steps{gap:var(--space-3xs);padding:0 var(--space-xs)}
+.step{border-radius:var(--radius-input);padding:9px 10px;gap:10px;transition:background-color var(--dur-micro) var(--ease-out)}
+.step:hover{background:var(--color-side-2)}
+.step-ic{color:var(--color-side-ink-2)}
+.step-ic svg{width:19px;height:19px}
+.step b{color:var(--color-side-ink);font-weight:600;font-size:var(--text-md)}
+.step small{color:var(--color-side-ink-2);font-size:var(--text-xs)}
+.step.active{background:var(--color-side-2);border-color:var(--color-side-line);box-shadow:none}
+.step.active::before{background:var(--color-accent);box-shadow:none;left:-9px;top:10px;bottom:10px;width:3px}
+.step.active .step-ic{color:var(--color-accent)}
+.step.active small{color:var(--color-side-ink-2)}
+.step.done .tick{color:var(--color-ok)}
+.side-foot b{font-weight:600}
+.side-btn{border-radius:var(--radius-input);border:1px solid var(--color-side-line);background:var(--color-side-2);color:var(--color-side-ink);font-weight:600}
+.side-btn:hover{background:oklch(from var(--color-side-2) calc(l + .04) c h)}
+
+/* ---------- top bar ---------- */
+.topbar{background:var(--color-paper);border-bottom:1px solid var(--color-line);height:56px}
+.topbar::after{display:none}
+.crumbs small{font:400 var(--text-sm) var(--font-body);color:var(--color-ink-3)}
+.crumbs h1{font-size:var(--text-title);font-weight:600}
+.pill{background:var(--color-surface);border:1px solid var(--color-line);box-shadow:none;font-weight:600;font-size:var(--text-sm)}
+.icon-btn{background:var(--color-surface);border:1px solid var(--color-line);box-shadow:none;border-radius:var(--radius-input)}
+.icon-btn:hover{color:var(--color-ink);border-color:var(--color-ink-3)}
+.dot.ok,.dot.warn,.dot.bad{box-shadow:none}
+.bell .count{box-shadow:0 0 0 2px var(--color-paper)}
+
+/* ---------- pages ---------- */
+.page-wrap{padding:var(--space-lg) var(--space-lg) var(--space-xl)}
+.page.active{animation:hm-fade var(--dur-short) var(--ease-out)}
+@keyframes hm-fade{from{opacity:0}to{opacity:1}}
+.page-intro{gap:var(--space-sm);margin:0 0 var(--space-lg);max-width:78ch}
+.pi-ic{display:none}
+.page-intro h2{font-size:var(--text-display);line-height:1.1;letter-spacing:-.025em;font-weight:600}
+.page-intro p{font-size:var(--text-lead);color:var(--color-ink-2);margin-top:var(--space-2xs);max-width:70ch}
+
+/* ---------- cards: surface + hairline, no glass, no colour wash, no top stripe ---------- */
+.card,.dc,.strip,.next-bar{background:var(--color-surface)!important;border:1px solid var(--color-line)!important;box-shadow:none!important}
+:root[data-theme=dark] .card{background:var(--color-surface)!important;border-color:var(--color-line)!important}
+.card::before{display:none}
+.card{border-radius:var(--radius-card)}
+.card-head{min-height:0;padding:var(--space-md) var(--space-md) var(--space-xs);gap:var(--space-xs)}
+.card-icon{width:auto;height:auto;background:none!important;box-shadow:none!important;color:var(--color-ink-3)!important}
+.card-icon svg{width:18px;height:18px}
+.card-head h3,:root[data-theme=dark] .card-head h3{font:600 var(--text-lead)/1.3 var(--font-display);color:var(--color-ink)!important}
+.card-head p{font-size:var(--text-sm);color:var(--color-ink-3)}
+.card>:not(.card-head){margin-left:var(--space-md);margin-right:var(--space-md)}
+.card>:last-child:not(.card-head){margin-bottom:var(--space-md)}
+.sep{background:var(--color-line-2)}
+.big{font:600 26px var(--font-display);letter-spacing:-.02em}
+
+/* ---------- controls ---------- */
+.btn{height:36px;padding:0 14px;border-radius:var(--radius-input);border:1px solid var(--color-line);background:var(--color-raised);
+  box-shadow:none;font-weight:600;font-size:var(--text-sm);transition:background-color var(--dur-micro) var(--ease-out),border-color var(--dur-micro) var(--ease-out)}
+.btn:hover:not(:disabled){border-color:var(--color-ink-3);filter:none}
+.btn:active:not(:disabled){transform:translateY(1px);filter:none}
+.btn.primary{background:var(--color-accent)!important;border-color:var(--color-accent)!important;color:var(--color-accent-ink)!important;background-image:none!important;box-shadow:none!important}
+.btn.primary:hover:not(:disabled){background:oklch(from var(--color-accent) calc(l - .05) c h)!important}
+.btn.go{background:var(--color-ok)!important;border-color:var(--color-ok)!important;color:oklch(99% 0 0)!important;background-image:none!important;box-shadow:none!important}
+.btn.danger{background:var(--color-raised)!important;border-color:var(--color-bad)!important;color:var(--color-bad)!important;background-image:none!important;box-shadow:none!important}
+.btn.danger:hover:not(:disabled){background:oklch(from var(--color-bad) l c h / .08)!important}
+.btn.ghost{background:transparent!important;border-color:transparent!important}
+.btn.ghost:hover:not(:disabled){background:var(--color-well)!important}
+.btn.sm{height:30px;padding:0 10px;font-size:var(--text-xs)}
+.btn:disabled{opacity:.5}
+input:not([type=checkbox]):not([type=radio]):not([type=range]),select,textarea{
+  background:var(--color-raised)!important;border:1px solid var(--color-line)!important;border-radius:var(--radius-input)!important;box-shadow:none!important;color:var(--color-ink)}
+input:not([type=checkbox]):not([type=radio]):not([type=range]):focus,select:focus,textarea:focus{border-color:var(--color-accent)!important;outline:2px solid var(--color-accent-wash);outline-offset:0}
+input[type=checkbox],input[type=radio],input[type=range]{accent-color:var(--color-accent)}
+.field>span,.field>label,label>span{color:var(--color-ink-2)}
+
+.seg,.tabs,.choices{background:var(--color-well)!important;border:0!important;box-shadow:none!important;border-radius:var(--radius-input)}
+.seg button,.tabs button{border-radius:6px;box-shadow:none!important;background:transparent;color:var(--color-ink-2);font-weight:600}
+.seg button.active,.tabs button.active{background:var(--color-raised)!important;color:var(--color-ink)!important;border:1px solid var(--color-line)!important;background-image:none!important}
+.choice{background:var(--color-raised)!important;border:1px solid var(--color-line)!important;box-shadow:none!important;background-image:none!important}
+.choice.on{border-color:var(--color-accent)!important;outline:1px solid var(--color-accent)}
+.tgl.on{background:var(--color-accent)!important;box-shadow:none!important}
+
+/* Badges: state colour as text on a light well, sentence case. */
+.badge{background:var(--color-well)!important;color:var(--color-ink-2)!important;border:0!important;box-shadow:none!important;
+  font:600 var(--text-xs)/1.6 var(--font-body);letter-spacing:0;text-transform:lowercase;border-radius:6px;padding:0 7px}
+.badge::first-letter{text-transform:uppercase}
+.badge.ok{color:var(--color-ok)!important;background:oklch(from var(--color-ok) l c h / .12)!important}
+.badge.warn{color:oklch(from var(--color-warn) calc(l - .12) c h)!important;background:oklch(from var(--color-warn) l c h / .16)!important}
+:root[data-theme=dark] .badge.warn{color:var(--color-warn)!important}
+.badge.bad{color:var(--color-bad)!important;background:oklch(from var(--color-bad) l c h / .12)!important}
+.badge.info,.badge.violet{color:var(--color-accent)!important;background:var(--color-accent-wash)!important}
+
+.hint{background:var(--color-well)!important;border:0!important;box-shadow:none!important;border-radius:var(--radius-input);color:var(--color-ink-2)}
+.hint.warn{background:oklch(from var(--color-warn) l c h / .12)!important}
+.hint.bad{background:oklch(from var(--color-bad) l c h / .10)!important}
+
+/* Tables and rows */
+.table th{font:600 var(--text-xs) var(--font-body);color:var(--color-ink-3);border-bottom:1px solid var(--color-line)}
+.table td{border-bottom:1px solid var(--color-line-2)}
+.table td.num,.num{font-variant-numeric:tabular-nums;text-align:right}
+
+/* Mission list: a plain list (rows split by hairlines, no boxes inside the card); the chosen
+   mission carries the accent rule and a light accent wash. */
+.mission-list .mrow{background:none!important;border:0!important;box-shadow:none!important;background-image:none!important;
+  border-bottom:1px solid var(--color-line-2)!important;padding:2px 0}
+.mission-list .mpick{background:transparent!important;border:0!important;box-shadow:none!important;border-radius:var(--radius-input);
+  position:relative;transition:background-color var(--dur-micro) var(--ease-out)}
+.mission-list .mpick:hover{background:var(--color-well)!important}
+.mission-list .mrow.selected .mpick{background:var(--color-accent-wash)!important;border:0!important;box-shadow:none!important}
+.mission-list .mrow.selected .mpick::before{content:"";position:absolute;left:0;top:8px;bottom:8px;width:3px;border-radius:3px;background:var(--color-accent)}
+.mission-list .mpick .n{background:var(--color-well)!important;color:var(--color-ink)!important;box-shadow:none!important;font:600 var(--text-sm) var(--font-outlier)!important}
+.mission-list .mrow.selected .mpick .n{background:var(--color-accent)!important;color:var(--color-accent-ink)!important}
+.mission-list .mpick b{font-weight:600;font-size:var(--text-md)}
+.mission-list .mpick small{font-size:var(--text-sm);color:var(--color-ink-2)}
+
+/* ---------- floating layers: one shadow, no blur ---------- */
+.notif-panel,:root[data-theme=dark] .notif-panel,.ap-panel,.ar-pop{background:var(--color-raised)!important;border:1px solid var(--color-line)!important;box-shadow:var(--shadow-1)!important}
+.glass-dialog,.fm-dialog{background:var(--color-raised)!important;border:1px solid var(--color-line)!important;box-shadow:var(--shadow-1)!important;border-radius:12px!important;color:var(--color-ink)}
+.glass-dialog::backdrop,.fm-dialog::backdrop,.md-dialog::backdrop{background:oklch(18% .02 258 / .45)}
+.toast{background:var(--color-raised)!important;border:1px solid var(--color-line)!important;box-shadow:var(--shadow-1)!important;color:var(--color-ink)}
+.toast.ok{border-left:3px solid var(--color-ok)!important}
+.toast.warn{border-left:3px solid var(--color-warn)!important}
+.toast.bad{border-left:3px solid var(--color-bad)!important}
+
+/* Copilot: plain accent button, no glow. */
+.copilot-fab{background:var(--color-accent)!important;box-shadow:var(--shadow-1)!important;background-image:none!important}
+.copilot-bubble{background:var(--color-raised)!important;color:var(--color-ink)!important;border:1px solid var(--color-line)!important;box-shadow:var(--shadow-1)!important;background-image:none!important}
+.copilot-panel{background:var(--color-raised)!important;border:1px solid var(--color-line)!important;box-shadow:var(--shadow-1)!important}
+
+/* Readiness, links and drone cards keep their state colours, without glows. */
+.go-hero,.go-card,.go-group,.hop,.pnode,.simov-card,.oc-bar,.em-panel{box-shadow:none!important;background-image:none!important}
+.go-hero{background:var(--color-surface)!important;border:1px solid var(--color-line)!important}
+.go-hero.ok{border-color:var(--color-ok)!important}
+.hop-ic,.e-ic,.ar-ic,.go-ic,.fc-ic,.oc-ic,.simov-ic,.em-ic{box-shadow:none!important;background-image:none!important}
+
+/* Boxes inside a card become tinted wells (no border): Hallmark's "no card in a card". */
+.pnode,.hop,.card .dc,.card .go-group,.card .choice:not(.on){border-color:transparent!important;background:var(--color-well)!important;background-image:none!important;box-shadow:none!important}
+.pnode.on{background:oklch(from var(--color-ok) l c h / .10)!important}
+.pnode.on::before,.pnode::before{box-shadow:none!important}
+.hop.bad{background:oklch(from var(--color-bad) l c h / .08)!important}
+.hop-ic{background:var(--color-raised)!important;color:var(--color-ink-2)!important}
+.draw-bar,.draw-bar.on,.drop,.draw-info{background:var(--color-well)!important;border-color:var(--color-line)!important;background-image:none!important;box-shadow:none!important}
+.drop.over{border-color:var(--color-accent)!important;background:var(--color-accent-wash)!important}
+
+/* Drone card gauges, mission clock, fault boxes: wells and sentence-case labels. */
+.meters>div,.meters>div:nth-child(n){background:var(--color-well)!important;border:0!important;background-image:none!important}
+.meters small{font:400 var(--text-xs) var(--font-body)!important;letter-spacing:0!important;text-transform:none!important;color:var(--color-ink-3)!important}
+.meters b{font:600 var(--text-md) var(--font-outlier)!important}
+.mission-time{background:var(--color-well)!important;background-image:none!important;border:0!important;box-shadow:none!important}
+.faults{border:0!important;background:oklch(from var(--color-bad) l c h / .09)!important}
+.faults.warn{background:oklch(from var(--color-warn) l c h / .13)!important}
+.faults .src{letter-spacing:0!important;text-transform:none!important;font-weight:600!important}
+.gauge .g-val small{letter-spacing:0!important;text-transform:none!important;font-weight:400!important}
+
+/* Summary strip: plain figures, no colour stripes, sentence-case labels. */
+.strip>div::before{display:none!important}
+.strip small{font:400 var(--text-xs) var(--font-body)!important;letter-spacing:0!important;text-transform:none!important;color:var(--color-ink-3)!important}
+.strip b{font:600 22px var(--font-outlier)!important;font-variant-numeric:tabular-nums}
+.strip>div{border-right-color:var(--color-line-2)!important}
+/* Step progress (Upload): a quiet row, the current step in accent text. */
+.stepper .s{background:var(--color-well)!important;border:0!important;color:var(--color-ink-3)!important;font-weight:600}
+.stepper .s i{background:var(--color-raised)!important;border:1px solid var(--color-line)!important}
+.stepper .s.now{background:var(--color-accent-wash)!important;color:var(--color-ink)!important}
+.stepper .s.now i{border-color:var(--color-accent)!important;color:var(--color-accent)!important}
+.stepper .s.done{background:oklch(from var(--color-ok) l c h / .10)!important;color:var(--color-ok)!important}
+.stepper .s.done i{background:var(--color-ok)!important;color:oklch(99% 0 0)!important;border-color:transparent!important}
+/* Trees, checklist groups: wells inside cards; icons in ink, not coloured tiles. */
+.tree-box{background:var(--color-well)!important;border:0!important;box-shadow:none!important;background-image:none!important}
+.go-ic,.e-ic,.ar-ic,.fc-ic{background:none!important;color:var(--color-ink-3)!important;box-shadow:none!important}
+.go-group.bad{background:oklch(from var(--color-bad) l c h / .06)!important}
+.go-blockers{background:var(--color-well)!important;border:0!important}
+
+/* Map chrome */
+.leaflet-bar a,.leaflet-control-layers{background:var(--color-raised)!important;color:var(--color-ink)!important;border-color:var(--color-line)!important}
+
+/* ---------- mission completion pop-ups (missiondone.js) ---------- */
+.md-stack{position:fixed;top:68px;left:50%;transform:translateX(-50%);display:flex;flex-direction:column;gap:var(--space-xs);z-index:90;width:min(440px,calc(100vw - 32px))}
+.md-drone{display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:var(--space-sm);padding:var(--space-sm) var(--space-md);
+  background:var(--color-raised);border:1px solid var(--color-line);border-left:3px solid var(--color-ok);border-radius:var(--radius-card);box-shadow:var(--shadow-1);
+  animation:md-in var(--dur-short) var(--ease-out)}
+.md-drone.leaving{opacity:0;transform:translateY(-6px);transition:opacity var(--dur-short) var(--ease-out),transform var(--dur-short) var(--ease-out)}
+.md-drone b{display:block;font-weight:600}
+.md-drone span{color:var(--color-ink-2);font-size:var(--text-sm)}
+@keyframes md-in{from{opacity:0;transform:translateY(-6px)}to{opacity:1;transform:none}}
+.md-icon{width:32px;height:32px;border-radius:50%;display:grid;place-items:center;flex:none}
+.md-icon svg{width:18px;height:18px}
+.md-icon.ok{color:var(--color-ok);background:oklch(from var(--color-ok) l c h / .14)}
+.md-icon.warn{color:oklch(from var(--color-warn) calc(l - .1) c h);background:oklch(from var(--color-warn) l c h / .18)}
+.md-dialog{width:min(560px,calc(100vw - 32px));padding:var(--space-lg);border:1px solid var(--color-line);border-radius:12px;background:var(--color-raised);color:var(--color-ink);box-shadow:var(--shadow-1)}
+.md-dialog.ok{border-top:3px solid var(--color-ok)}
+.md-dialog.warn{border-top:3px solid var(--color-warn)}
+.md-head{display:flex;gap:var(--space-sm);align-items:flex-start}
+.md-head .md-icon{width:40px;height:40px}
+.md-head h2{font-size:22px;line-height:1.2;letter-spacing:-.02em;margin:2px 0 4px}
+.md-head p{margin:0;color:var(--color-ink-2)}
+.md-figures{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:var(--space-sm);margin:var(--space-lg) 0 var(--space-md)}
+.md-figures div{background:var(--color-well);border-radius:var(--radius-input);padding:var(--space-xs) var(--space-sm)}
+.md-figures dt{font-size:var(--text-xs);color:var(--color-ink-3)}
+.md-figures dd{margin:2px 0 0;font:600 var(--text-title) var(--font-outlier);font-variant-numeric:tabular-nums}
+.md-table{width:100%;border-collapse:collapse;font-size:var(--text-sm)}
+.md-table th{text-align:left;font-weight:600;color:var(--color-ink-3);font-size:var(--text-xs);padding:6px 4px;border-bottom:1px solid var(--color-line)}
+.md-table td{padding:7px 4px;border-bottom:1px solid var(--color-line-2)}
+.md-table td.num{text-align:right;font-family:var(--font-outlier)}
+.md-table th.num{text-align:right}
+.md-actions{display:flex;justify-content:flex-end;gap:var(--space-xs);margin-top:var(--space-lg)}
+@media (max-width:560px){.md-figures{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+/* ---------- motion preference ---------- */
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation-duration:1ms!important;animation-iteration-count:1!important;transition-duration:1ms!important;scroll-behavior:auto!important}
+}

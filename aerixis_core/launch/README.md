@@ -19,7 +19,7 @@ launch/gcs.sh status                # link, heartbeat rate, every aircraft's con
 launch/gcs.sh stop
 ```
 
-The GCS folder is `~/custom_gcs` (set `AERIXIS_GCS_DIR` to change this). If a GCS is already
+The GCS folder is `~/aerixis_gcs` (set `AERIXIS_GCS_DIR` to change this). If a GCS is already
 running and this launcher did not start it, the launcher says so and leaves it alone.
 
 ## Simulation (laptop)

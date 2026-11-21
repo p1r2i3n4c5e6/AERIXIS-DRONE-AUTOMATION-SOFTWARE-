@@ -2,65 +2,67 @@
 
 Flood-rescue / search drone software: autonomous survey missions planned from a KML area, person
 detection and gimbal tracking with an A8 camera, geotagging, payload drop, multi-drone (swarm)
-coverage with collision avoidance, an emergency FC guardian, and a web ground control station.
+coverage with collision avoidance, an emergency FC guardian, and a ground control station.
 
-Built on AeroStack2 (ROS 2 Humble) and PX4 v1.16 (uXRCE-DDS). Onboard computer: Raspberry Pi 5
-(Docker image). Ground station: laptop or phone browser.
+Built on Aerostack2 (ROS 2 Humble) and PX4 v1.16 (uXRCE-DDS). Onboard computer: Raspberry Pi 5
+(Docker image). Ground station: AERIXIS Mission Control on a Linux or Windows laptop.
+
+## Install (no building needed)
+
+Download from the [Releases](../../releases) page:
+
+| File | For | What it installs |
+|---|---|---|
+| `aerixis-gcs_<version>_all.deb` | Ubuntu 22.04 / 24.04 laptop | AERIXIS Mission Control with all its dependencies. Optional parts from the setup wizard: AI Copilot, light simulator, 3D simulator |
+| `AERIXIS-Mission-Control-Setup-<version>.exe` | Windows 10 / 11 | AERIXIS Mission Control with its own Python and every library; optional AI Copilot |
+| `aerixis-gcs-<version>-linux.tar.gz` | any Linux | the same ground station as the .deb, installed by `./install.sh` |
+| `aerixis-onboard-pi5-*.tar.zst.part*` + `install_onboard_pi5.sh` | Raspberry Pi 5 | the onboard software (Docker image) |
+
+Linux: `sudo apt install ./aerixis-gcs_<version>_all.deb`, then open **AERIXIS Mission Control**
+from the menu. The first start opens **AERIXIS Setup**.
+
+Simulator on Linux (Ubuntu 22.04 only): `aerixis-setup add sim_light --build` downloads and builds
+everything it needs: ROS 2 Humble (apt), this repository's AERIXIS core (git, needs your GitHub
+login while the repository is private), PX4 v1.16.1 from github.com/PX4 with the AERIXIS patch,
+and the Micro XRCE-DDS agent. It takes 1-2 hours and about 15 GB. `sim_3d` adds Gazebo Harmonic.
+
+Windows: run the `.exe`. The simulators need Linux (on Windows: WSL2 with Ubuntu 22.04, then the
+Linux steps inside it).
+
+Raspberry Pi 5: see [aerixis_core/docker/raspberrypi5/README.md](aerixis_core/docker/raspberrypi5/README.md);
+the release image is loaded with `install_onboard_pi5.sh`.
 
 ## What is in this repository
 
 | Folder | What it is |
 |---|---|
-| `aerixis_core/` | **AERIXIS core**, the onboard software: AeroStack2 (modified), the rescue stack in `rescue_ws/` (mission runtime, FC guardian, mission manager, planner, avoidance, A8 tracker + AI, rate gate), the Raspberry Pi 5 Docker image (`docker/raspberrypi5/`), launch scripts and docs (`docs/IMPLEMENTATION_STATUS.md` is the detailed engineering log) |
-| `custom_gcs/` | AERIXIS Mission Control: the ground control station (Python server + web UI), works with a telemetry radio (MAVLink) |
-| `sitl/` | PX4 v1.16.1 SITL changes for testing (`px4-v1.16.1-aerixis.patch`, `px4-rc.as2`) and the SITL runner `run_px4_sitl.sh` |
+| `aerixis_core/` | **AERIXIS core**, the onboard software: Aerostack2 (modified) in `framework/`, the AERIXIS packages in `aerixis/` (flight controller bridge, mission manager, planner, rescue runtime, FC guardian, avoidance, A8 tracker + AI, drone link), launchers in `launch/`, the Raspberry Pi 5 Docker image (`docker/raspberrypi5/`) and docs (`docs/IMPLEMENTATION_STATUS.md` is the detailed engineering log) |
+| `aerixis_gcs/` | **AERIXIS Mission Control**, the ground control station: Python backend, web UI (GUI 1/2/3), drone link (MAVLink radio or Ethernet/UDP over SIYI), mission planner, installers (`installer/`, `tools/build_deb.sh`, `tools/build_windows.sh`) |
+| `sitl/` | PX4 v1.16.1 SITL changes (`px4-v1.16.1-aerixis.patch`, `px4-rc.as2`) and the SITL runner `run_px4_sitl.sh` |
 
-Not included on purpose: build outputs, logs, real pairing tokens (`custom_gcs/config/fleet.json`),
-the onboard settings file with the panel PIN (`onboard.env`). Create your own from the examples.
+Not included on purpose: build outputs, logs, flight records, the Copilot model, real pairing
+tokens (`aerixis_gcs/config/fleet.json`) and the onboard settings file with the panel PIN
+(`onboard.env`). Create your own from the examples.
 
-## Quick start
-
-### 1. Laptop (Ubuntu 22.04, ROS 2 Humble)
+## Developer setup (Ubuntu 22.04, ROS 2 Humble)
 ```bash
 git clone <this repo> ~/aerixis && cd ~/aerixis && ./setup.sh
 ```
-`setup.sh` links `~/aerostack2` to `aerixis_core/` and `~/custom_gcs` to `custom_gcs/` (the launchers
-expect those places; see *Known limitations*). The commands below use those links.
+`setup.sh` links `~/aerostack2` to `aerixis_core/` and `~/aerixis_gcs` to `aerixis_gcs/` (the
+launchers expect those places). Then build the core (`cd ~/aerostack2 && tools/build_core.sh`) and
+start the parts with `launch/gcs.sh start`, `launch/sim.sh start 1 --engine sih` and
+`launch/onboard.sh`; see `aerixis_core/launch/README.md`.
 
-### 2. Build the Raspberry Pi 5 image on the laptop and deploy it
-One-time: `sudo apt-get install -y docker-buildx qemu-user-static binfmt-support`
-```bash
-cd ~/aerostack2
-docker buildx build --platform linux/arm64 -f docker/raspberrypi5/Dockerfile.onboard \
-  --build-arg MAKE_JOBS=4 --build-arg COLCON_WORKERS=3 -t as2-rescue-onboard:pi5 --load .
-docker save as2-rescue-onboard:pi5 | gzip -1 | ssh pi@<pi-ip> 'gunzip | docker load'
-ssh pi@<pi-ip> "cd ~/aerostack2/docker/raspberrypi5 && docker compose up -d --force-recreate onboard"
-```
-The Pi needs `docker/raspberrypi5/` (compose file) and its own `onboard.env`
-(copy `onboard.env.example`, set the drone ID, system ID and panel PIN). See
-`aerixis_core/docker/raspberrypi5/README.md` for the first Pi setup (network, camera, FC link).
-
-### 3. Field start (real drone, no simulation)
-```bash
-cd ~/aerostack2 && ./start_field.sh
-```
-Finds the Pi on the Wi-Fi/hotspot, starts its onboard software, starts the GCS on port 8765
-(phones on the same network can open it) and connects the telemetry radio at 57600 baud.
-The onboard panel is at `http://<pi-ip>:8090` or in the GCS under *Onboard calibration*.
-
-### 4. Simulation test (PX4 v1.16 + Gazebo Harmonic)
-Apply `sitl/px4-v1.16.1-aerixis.patch` to a PX4 v1.16.1 checkout, put `run_px4_sitl.sh` next to it, then:
-```bash
-PX4_AUTOPILOT_DIR=~/px4_sitl/PX4-Autopilot-1.16 ~/aerostack2/rescue_ws/scripts/sitl_mission_test.sh human_geotag_resume
-```
+Build the installers: `cd ~/aerixis_gcs && tools/release.sh` (needs `VERSION` raised first).
 
 ## Hardware this was built and tested with
 Raspberry Pi 5 (16 GB), PX4 v1.16.1 flight controller over Ethernet (uXRCE-DDS, UDP 8888),
-SIYI A8 mini camera (Ethernet, H.264 main stream), SiK telemetry radios (57600 baud).
+SIYI A8 mini camera, SIYI MK15 air unit + HM30 ground unit (telemetry and video over IP,
+192.168.144.x), SiK telemetry radios (57600 baud) as the fallback link.
 The Pi needs a stable 5.1 V / 5 A supply: undervoltage throttles the CPU and causes lag.
 
 ## Licences — read before any commercial use
-- AeroStack2, PX4 / px4_msgs and this project's own packages: BSD-3-Clause. ROS 2, Fast DDS,
+- Aerostack2, PX4 / px4_msgs and this project's own packages: BSD-3-Clause. ROS 2, Fast DDS,
   OpenCV, ncnn: Apache-2.0 / BSD. OC-SORT and filterpy (vendored): MIT. pymavlink: LGPL-3.0.
 - **The bundled detection models are Ultralytics YOLO models under AGPL-3.0**
   (see each `metadata.yaml`). Closed-source commercial use needs an Ultralytics Enterprise
@@ -68,6 +70,6 @@ The Pi needs a stable 5.1 V / 5 A supply: undervoltage throttles the CPU and cau
 - Not legal advice; check licences and your country's drone regulations before selling.
 
 ## Known limitations
-- Several laptop launchers and docs use the absolute path `/home/prince/...`; `setup.sh` covers
-  the default layout, a portable-paths pass is planned. The onboard Docker image does not depend on it.
 - Field validation is ongoing; see `aerixis_core/docs/IMPLEMENTATION_STATUS.md`.
+- The installers are not code-signed: Windows SmartScreen asks for "More info → Run anyway".
+- Some developer scripts still assume `~/aerostack2` and `~/aerixis_gcs`; `setup.sh` creates them.

@@ -1,0 +1,30 @@
+{
+  "nano_template": {
+    "inputs": {
+      "nano_template/input_layer1": "template"
+    },
+    "outputs": {
+      "nano_template/conv17": "kernel_cls",
+      "nano_template/conv18": "kernel_reg"
+    }
+  },
+  "nano_search": {
+    "inputs": {
+      "nano_search/input_layer1": "search"
+    },
+    "outputs": {
+      "nano_search/conv17": "search_cls",
+      "nano_search/conv18": "search_reg"
+    }
+  },
+  "nano_post": {
+    "inputs": {
+      "nano_post_scope1/input_layer1": "corr_cls",
+      "nano_post_scope2/input_layer2": "corr_reg"
+    },
+    "outputs": {
+      "nano_post_scope1/conv7": "cls",
+      "nano_post_scope2/conv14": "bbox_raw"
+    }
+  }
+}

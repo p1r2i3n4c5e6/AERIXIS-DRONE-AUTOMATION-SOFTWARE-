@@ -1,0 +1,730 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>AERIXIS core guide</title>
+<style>
+:root{
+  --ink:#16202c; --ink2:#3a4757; --muted:#6a7686; --rule:#d5dbe3; --paper:#ffffff; --band:#f3f5f8;
+  --blue:#1f5fa8; --blue-soft:#e6eef8; --amber:#a86200; --amber-soft:#fbf0dc; --green:#1d7a45; --green-soft:#e3f3ea;
+  --red:#b3261e; --red-soft:#fbe7e5; --violet:#5b3fa0; --violet-soft:#eee9f8;
+  --sans:"Liberation Sans","DejaVu Sans",Arial,sans-serif; --mono:"DejaVu Sans Mono","Liberation Mono",monospace;
+}
+@page{size:A4;margin:18mm 16mm 18mm 16mm;
+  @bottom-left{content:"AERIXIS core: structure, architecture and debugging";font:8pt var(--sans);color:#6a7686}
+  @bottom-right{content:"Page " counter(page) " of " counter(pages);font:8pt var(--sans);color:#6a7686}}
+@page :first{@bottom-left{content:none}@bottom-right{content:none}}
+html{font:10pt/1.5 var(--sans);color:var(--ink);background:var(--paper)}
+body{margin:0}
+h1{font-size:20pt;margin:0 0 6pt;line-height:1.15;color:var(--ink)}
+h2{font-size:15pt;margin:0 0 8pt;padding-bottom:4pt;border-bottom:2px solid var(--blue);color:var(--ink);break-after:avoid}
+h3{font-size:11.5pt;margin:14pt 0 5pt;color:var(--blue);break-after:avoid}
+h4{font-size:10pt;margin:10pt 0 3pt;break-after:avoid}
+p{margin:0 0 7pt}
+section.chapter{break-before:page}
+ul,ol{margin:0 0 8pt;padding-left:16pt} li{margin:0 0 2pt}
+code,.mono{font-family:var(--mono);font-size:8.6pt;background:#eef1f5;padding:0 2pt;border-radius:2px;overflow-wrap:anywhere}
+pre{font:8.3pt/1.42 var(--mono);background:#f4f6f9;border:1px solid var(--rule);border-left:3px solid var(--blue);padding:6pt 8pt;margin:0 0 9pt;white-space:pre-wrap;overflow-wrap:anywhere;break-inside:avoid}
+pre code{background:none;padding:0}
+table{width:100%;border-collapse:collapse;margin:0 0 10pt;font-size:8.8pt;break-inside:auto}
+th{text-align:left;background:var(--band);font-weight:bold;border-bottom:1.5px solid var(--ink2);padding:3pt 5pt;vertical-align:bottom}
+td{border-bottom:1px solid var(--rule);padding:3pt 5pt;vertical-align:top}
+tr{break-inside:avoid}
+td code{font-size:8pt}
+.small{font-size:8.5pt;color:var(--ink2)}
+.note,.tip,.warn{border-radius:3px;padding:6pt 9pt;margin:0 0 10pt;break-inside:avoid}
+.note{background:var(--blue-soft);border-left:3px solid var(--blue)}
+.tip{background:var(--green-soft);border-left:3px solid var(--green)}
+.warn{background:var(--amber-soft);border-left:3px solid var(--amber)}
+.note b:first-child,.tip b:first-child,.warn b:first-child{display:block;margin-bottom:2pt}
+.tag{display:inline-block;font-size:7.5pt;font-weight:bold;padding:0 4pt;border-radius:2px;border:1px solid}
+.tag.up{color:var(--ink2);border-color:#9aa5b3;background:#f1f3f6}
+.tag.ax{color:var(--blue);border-color:var(--blue);background:var(--blue-soft)}
+.tag.ch{color:var(--amber);border-color:var(--amber);background:var(--amber-soft)}
+.tag.gen{color:var(--muted);border-color:var(--rule)}
+figure{margin:4pt 0 12pt;break-inside:avoid}
+figcaption{font-size:8.5pt;color:var(--muted);margin-top:3pt}
+svg text{font-family:var(--sans)}
+.cover{height:250mm;display:flex;flex-direction:column;justify-content:space-between}
+.cover .top{margin-top:30mm}
+.cover h1{font-size:30pt;margin-bottom:8pt}
+.cover .sub{font-size:13pt;color:var(--ink2);max-width:150mm}
+.cover .meta{font-size:9.5pt;color:var(--ink2);border-top:1px solid var(--rule);padding-top:8pt}
+.cover .meta td{border:0;padding:1pt 10pt 1pt 0}
+.toc{columns:2;column-gap:12mm;font-size:9.5pt}
+.toc div{break-inside:avoid;margin:0 0 3pt}
+.toc b{color:var(--blue)}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:10pt}
+.steps{counter-reset:s;list-style:none;padding-left:0}
+.steps>li{counter-increment:s;padding-left:20pt;position:relative;margin-bottom:5pt}
+.steps>li::before{content:counter(s);position:absolute;left:0;top:0;width:14pt;height:14pt;border-radius:50%;background:var(--blue);color:#fff;font-size:8pt;font-weight:bold;text-align:center;line-height:14pt}
+.kbd{font-family:var(--mono);font-size:8pt;border:1px solid var(--rule);border-radius:2px;padding:0 3pt;background:#fafbfc}
+.appendix h3{margin-top:10pt}
+.appendix table{font-size:8pt}
+.appendix td:nth-child(2){white-space:nowrap;text-align:right;color:var(--muted)}
+</style>
+</head>
+<body>
+
+<!-- ======================================================= COVER -->
+<div class="cover">
+  <div class="top">
+    <p class="small" style="letter-spacing:0;margin-bottom:14pt;color:var(--blue);font-weight:bold">AERIXIS flood-rescue drone swarm</p>
+    <h1>The AERIXIS core:<br>structure, architecture and debugging</h1>
+    <p class="sub">How the drone software in <code>~/aerostack2</code> is built: every folder and why it exists, what AeroStack2 gives you and what AERIXIS added or changed, how one mission travels from the map to the motors, and a step-by-step method to find bugs yourself.</p>
+  </div>
+  <div class="meta">
+    <table>
+      <tr><td><b>Written</b></td><td>14 November 2026, from the code on this laptop (AeroStack2 upstream commit <code>19c39730</code> plus the AERIXIS work)</td></tr>
+      <tr><td><b>Covers</b></td><td><code>~/aerostack2</code> (AERIXIS core), with the ground station <code>~/aerixis_gcs</code> where it meets the drone</td></tr>
+      <tr><td><b>Rule</b></td><td>If this guide and the code disagree, trust the code. The appendix is generated from the code by <code>docs/guide_src/build_guide.py</code>.</td></tr>
+    </table>
+  </div>
+</div>
+
+<!-- ======================================================= CONTENTS -->
+<section class="chapter">
+<h2>Contents</h2>
+<div class="toc">
+  <div><b>1</b> The whole system on one page</div>
+  <div><b>2</b> Words you need first</div>
+  <div><b>3</b> The <code>~/aerostack2</code> folder, top level</div>
+  <div><b>4</b> <code>framework/</code>: AeroStack2 itself</div>
+  <div><b>5</b> What AERIXIS changed inside AeroStack2</div>
+  <div><b>6</b> <code>aerixis/</code>: the AERIXIS features</div>
+  <div><b>7</b> Building: the two workspaces</div>
+  <div><b>8</b> Starting things: launch, docker, deploy</div>
+  <div><b>9</b> What runs on one drone</div>
+  <div><b>10</b> One mission from the map to the motors</div>
+  <div><b>11</b> ROS topics and services of one drone</div>
+  <div><b>12</b> Debugging: the method</div>
+  <div><b>13</b> Where the logs and saved files are</div>
+  <div><b>14</b> Commands for looking inside</div>
+  <div><b>15</b> Error message to source file</div>
+  <div><b>16</b> A real bug, found step by step</div>
+  <div><b>17</b> Tests: how to run them</div>
+  <div><b>18</b> Where to change what</div>
+  <div><b>A</b> Appendix: every AERIXIS file and what it does</div>
+</div>
+
+<h3>How to read this guide</h3>
+<p>Chapters 1 to 9 are the map: what exists and why. Chapters 10 and 11 show how the parts talk to each other while flying. Chapters 12 to 16 are the debugging manual: read them when something fails. Labels used in the tables:</p>
+<p><span class="tag up">AeroStack2</span> upstream code, unchanged &nbsp; <span class="tag ch">changed</span> upstream code that AERIXIS edited &nbsp; <span class="tag ax">AERIXIS</span> written for AERIXIS &nbsp; <span class="tag gen">generated</span> made by the build, never edit by hand</p>
+</section>
+
+<!-- ======================================================= 1 SYSTEM -->
+<section class="chapter">
+<h2>1. The whole system on one page</h2>
+<p>AERIXIS has three computers. The <b>laptop</b> (ground station, GCS) plans missions and shows what is happening. Each <b>drone</b> carries a Raspberry Pi 5 with the AI HAT: it runs the AERIXIS core (this repository) and flies its own mission. The <b>flight controller</b> (Agam V6X-RT with PX4 1.17) keeps the drone in the air and turns position commands into motor speeds.</p>
+
+<figure>
+<svg viewBox="0 0 720 360" width="100%" xmlns="http://www.w3.org/2000/svg">
+  <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#3a4757"/></marker></defs>
+  <!-- columns -->
+  <rect x="6" y="6" width="190" height="348" rx="6" fill="#f3f5f8" stroke="#d5dbe3"/>
+  <text x="101" y="26" text-anchor="middle" font-size="12" font-weight="bold" fill="#16202c">Laptop: ground station</text>
+  <text x="101" y="41" text-anchor="middle" font-size="9" fill="#6a7686">~/aerixis_gcs</text>
+  <rect x="216" y="6" width="330" height="348" rx="6" fill="#e6eef8" stroke="#1f5fa8"/>
+  <text x="381" y="26" text-anchor="middle" font-size="12" font-weight="bold" fill="#1f5fa8">Drone: Raspberry Pi 5 (AERIXIS core)</text>
+  <text x="381" y="41" text-anchor="middle" font-size="9" fill="#6a7686">~/aerostack2 (in a Docker image on the Pi)</text>
+  <rect x="566" y="6" width="148" height="348" rx="6" fill="#f3f5f8" stroke="#d5dbe3"/>
+  <text x="640" y="26" text-anchor="middle" font-size="12" font-weight="bold" fill="#16202c">Hardware</text>
+  <text x="640" y="41" text-anchor="middle" font-size="9" fill="#6a7686">camera, flight controller</text>
+  <!-- GCS boxes -->
+  <g font-size="9.5" fill="#16202c">
+  <rect x="20" y="56" width="162" height="40" rx="4" fill="#fff" stroke="#9aa5b3"/><text x="30" y="72">GUI 1 / 2 / 3 (browser or</text><text x="30" y="86">app window)</text>
+  <rect x="20" y="108" width="162" height="40" rx="4" fill="#fff" stroke="#9aa5b3"/><text x="30" y="124">backend/server.py</text><text x="30" y="138">HTTP API /api/*</text>
+  <rect x="20" y="160" width="162" height="40" rx="4" fill="#fff" stroke="#9aa5b3"/><text x="30" y="176">backend/planner/</text><text x="30" y="190">(copy of the mission planner)</text>
+  <rect x="20" y="212" width="162" height="52" rx="4" fill="#fff" stroke="#9aa5b3"/><text x="30" y="228">as2_link/: mavlink_bridge,</text><text x="30" y="242">fleet.py, radio_rpc.py</text><text x="30" y="256">(telemetry radio)</text>
+  <!-- drone boxes -->
+  <rect x="230" y="56" width="148" height="40" rx="4" fill="#fff" stroke="#1f5fa8"/><text x="240" y="72">as2_mavlink_gateway</text><text x="240" y="86">radio ⇄ core</text>
+  <rect x="390" y="56" width="142" height="40" rx="4" fill="#fff" stroke="#1f5fa8"/><text x="400" y="72">as2_mission_manager</text><text x="400" y="86">stage, check, start</text>
+  <rect x="390" y="108" width="142" height="40" rx="4" fill="#fff" stroke="#1f5fa8"/><text x="400" y="124">behaviour-tree runner</text><text x="400" y="138">as2_behavior_tree_node</text>
+  <rect x="230" y="160" width="302" height="52" rx="4" fill="#fff" stroke="#1f5fa8"/><text x="240" y="176">as2_rescue_runtime: rescue_runtime (does the work),</text><text x="240" y="190">rescue_route (approves each leg), payload, gimbal, swarm,</text><text x="240" y="204">fc_health, track_logger</text>
+  <rect x="230" y="224" width="148" height="40" rx="4" fill="#fff" stroke="#1f5fa8"/><text x="240" y="240">as2_a8_tracker</text><text x="240" y="254">camera: find + track people</text>
+  <rect x="390" y="224" width="142" height="40" rx="4" fill="#fff" stroke="#9aa5b3"/><text x="400" y="240">AeroStack2 behaviours</text><text x="400" y="254">+ motion controller</text>
+  <rect x="390" y="276" width="142" height="40" rx="4" fill="#fff" stroke="#9aa5b3"/><text x="400" y="292">as2_platform_pixhawk</text><text x="400" y="306">core ⇄ PX4 (XRCE-DDS)</text>
+  <rect x="230" y="276" width="148" height="40" rx="4" fill="#fff" stroke="#b3261e"/><text x="240" y="292">fc_guardian</text><text x="240" y="306">RTL/LAND if the core dies</text>
+  <!-- FC -->
+  <rect x="580" y="230" width="120" height="86" rx="4" fill="#fff" stroke="#9aa5b3"/><text x="590" y="250" font-weight="bold">PX4 1.17</text><text x="590" y="264">estimator, position</text><text x="590" y="278">and attitude control,</text><text x="590" y="292">failsafes, motors,</text><text x="590" y="306">servos</text>
+  <rect x="580" y="56" width="120" height="40" rx="4" fill="#fff" stroke="#9aa5b3"/><text x="590" y="72">A8 mini camera</text><text x="590" y="86">+ gimbal (Ethernet)</text>
+  </g>
+  <!-- arrows -->
+  <g stroke="#3a4757" stroke-width="1.3" fill="none" marker-end="url(#a)">
+    <path d="M101 96V106"/><path d="M101 148V158"/><path d="M182 238H206V76H228"/>
+    <path d="M378 76H388"/><path d="M461 96V106"/><path d="M461 148V158"/>
+    <path d="M461 212V222"/><path d="M461 264V274"/><path d="M532 296H578"/>
+    <path d="M580 76H556V218H340V222"/><path d="M304 224V214"/>
+    <path d="M304 276V266" stroke="#b3261e"/><path d="M378 300C470 336 540 330 578 312" stroke="#b3261e"/>
+  </g>
+  <text x="185" y="232" font-size="8.5" fill="#3a4757">radio</text>
+  <text x="537" y="290" font-size="8.5" fill="#3a4757">USB/serial</text>
+  <text x="250" y="346" font-size="8.5" fill="#b3261e">emergency path: works even when the AERIXIS core has stopped</text>
+</svg>
+<figcaption>Figure 1. The three computers and the main programs. Arrows show the normal direction of commands.</figcaption>
+</figure>
+
+<h3>The three ideas behind the design</h3>
+<ol>
+<li><b>The laptop plans, the drone executes.</b> The GCS turns a search area into one behaviour tree (an XML file) per drone. The drone stores it, checks it, and flies it on its own. If the radio is lost, the drone still finishes or comes home.</li>
+<li><b>Nothing from the radio is trusted blindly.</b> The drone re-checks every tree against the nodes it really has (<code>validation.py</code>), and every flight leg against the stored search area (<code>route_node.py</code>), before it moves.</li>
+<li><b>Safety has layers.</b> Inside every tree: <code>SafetyGate</code> and <code>RecoverThenFail</code>. Beside the tree: the rescue runtime refuses unsafe legs. Beside the whole core: <code>fc_guardian</code> talks to PX4 directly. Below everything: PX4's own failsafes.</li>
+</ol>
+</section>
+
+<!-- ======================================================= 2 WORDS -->
+<section class="chapter">
+<h2>2. Words you need first</h2>
+<table>
+<tr><th style="width:24%">Word</th><th>Meaning, in plain words</th></tr>
+<tr><td><b>ROS 2</b> (Humble)</td><td>The framework all onboard programs are written in. It lets small programs ("nodes") run separately and talk over a network-like bus.</td></tr>
+<tr><td><b>Node</b></td><td>One running ROS program, for example <code>rescue_runtime</code> or <code>platform</code>. One Linux process can hold one or more nodes.</td></tr>
+<tr><td><b>Topic</b></td><td>A named channel of messages, one-way, many readers. Example: <code>/drone0/rescue/state</code>. Publishers write, subscribers read.</td></tr>
+<tr><td><b>Service</b></td><td>A request and one answer. Example: <code>/drone0/set_arming_state</code>.</td></tr>
+<tr><td><b>Action</b></td><td>A long request with progress and a final result, which can be cancelled. AeroStack2's take-off, go-to and land are actions ("behaviours").</td></tr>
+<tr><td><b>Namespace</b></td><td>A prefix that keeps drones apart: everything of drone 0 lives under <code>/drone0/…</code>.</td></tr>
+<tr><td><b>Domain ID</b></td><td>A number that separates ROS networks. On the Pi it is 0 with <code>ROS_LOCALHOST_ONLY=1</code> (only the Pi itself). In the laptop simulator it is 37. You see nothing with <code>ros2 topic list</code> if your terminal uses the wrong one.</td></tr>
+<tr><td><b>Package</b></td><td>A folder with a <code>package.xml</code>: one unit that is built and installed. Python packages have <code>setup.py</code>, C++ packages have <code>CMakeLists.txt</code>.</td></tr>
+<tr><td><b>Workspace / colcon</b></td><td><code>colcon build</code> builds all packages it finds and puts the results in <code>build/</code>, <code>install/</code> and <code>log/</code>. You then "source" <code>install/setup.bash</code> to use them.</td></tr>
+<tr><td><b>AeroStack2 (AS2)</b></td><td>An open-source ROS 2 framework for drones (BSD licence). AERIXIS is built on it. It supplies the platform layer, behaviours, controllers, state estimation and the behaviour-tree runner.</td></tr>
+<tr><td><b>PX4</b></td><td>The autopilot firmware on the flight controller.</td></tr>
+<tr><td><b>uXRCE-DDS</b></td><td>The link that lets ROS 2 on the Pi read and write PX4's internal topics (<code>/fmu/in/…</code>, <code>/fmu/out/…</code>). <code>MicroXRCEAgent</code> runs on the Pi.</td></tr>
+<tr><td><b>MAVLink</b></td><td>The classic drone radio protocol. AERIXIS uses it between the laptop and each drone (telemetry radio), and PX4 speaks it too.</td></tr>
+<tr><td><b>Behaviour tree (BT)</b></td><td>The mission written as a tree of nodes that answer SUCCESS, FAILURE or RUNNING. Ticked every 10 ms. See chapter 10 and <code>docs/BT_NODE_GUIDE.md</code>.</td></tr>
+<tr><td><b>Route bundle</b></td><td>A JSON file made by the planner for one drone: its waypoints, the search area, the common origin and hashes. Stored beside the tree; the drone uses it to approve every leg.</td></tr>
+<tr><td><b>Origin, ENU</b></td><td>All positions in a plan are metres East, North, Up from one common latitude/longitude ("origin"). <code>pose="48.996;-25.35;15"</code> means 49 m east, 25 m south, 15 m up.</td></tr>
+<tr><td><b>SITL, SIH</b></td><td>Software-in-the-loop: PX4 running on the laptop as a simulator. SIH is PX4's built-in light physics (no Gazebo, no GPU).</td></tr>
+</table>
+</section>
+
+<!-- ======================================================= 3 TOP LEVEL -->
+<section class="chapter">
+<h2>3. The <code>~/aerostack2</code> folder, top level</h2>
+<p>On 13 November 2026 the repository was grouped by feature. Package, node, topic and service names did not change, so drones, saved missions and trees still work. The tree below is what you see in the file manager.</p>
+<pre>~/aerostack2/
+├── aerixis/          AERIXIS's own code, one folder per feature           ← you work here most
+│   ├── drone_link/          radio ⇄ core (MAVLink gateway)
+│   ├── flight_controller/   PX4 bridge, PX4 message definitions, PX4 examples
+│   ├── mission_planning/    KML → per-drone trees and route bundles
+│   ├── mission_manager/     on the drone: store, check, start, stop a tree
+│   ├── rescue_actions/      what the drone does in a rescue (+ rate gate)
+│   ├── camera_tracking/     A8 camera: detect and track people, gimbal
+│   ├── collision_avoidance/ drone-to-drone avoidance (rules + learned brain)
+│   └── onboard_tools/       scripts run on the Pi or in simulation
+├── framework/        AeroStack2 itself (16 packages)                        ← mostly upstream
+├── launch/           every start and stop script (sim.sh, onboard.sh, gcs.sh, …)
+├── docker/           Docker images; docker/raspberrypi5 = the Pi image
+├── deploy/           system services (systemd) and the first Pi package
+├── tests/            integration tests and test KML missions
+├── tools/            build_core.sh, check_stack.sh, plan_fleet.sh, BT catalog builder
+├── docs/             all documents (this guide, CODE_MAP.md, status, BT guides)
+├── legacy/           old files kept on purpose; nothing uses them
+├── rescue_ws/        build-only workspace for the rescue packages (src/ = links)
+├── build/ install/ log/    build output of the main workspace          ← generated
+├── README_FOLDERS.md this map in short   VERSION   README.md (upstream)
+└── LICENSE, pixi.toml, codecov.yaml, CONTRIBUTING.md, CODE_OF_CONDUCT.md (upstream)</pre>
+
+<table>
+<tr><th style="width:17%">Folder</th><th style="width:9%">Who</th><th>What it is for, and why it exists</th><th style="width:15%">Edit it?</th></tr>
+<tr><td><code>aerixis/</code></td><td><span class="tag ax">AERIXIS</span></td><td>Everything specific to the rescue swarm. Grouped by feature so you can find code by what it does. Chapter 6.</td><td>Yes, this is your code.</td></tr>
+<tr><td><code>framework/</code></td><td><span class="tag up">AeroStack2</span></td><td>The drone framework AERIXIS stands on. Kept as close to upstream as possible so updates stay easy. A few files carry AERIXIS fixes (chapter 5).</td><td>Only for real framework bugs; write why in a comment.</td></tr>
+<tr><td><code>launch/</code></td><td><span class="tag ax">AERIXIS</span></td><td>All start/stop scripts in one place. <code>sim.sh</code> (simulator), <code>onboard.sh</code> (Pi), <code>gcs.sh</code>, <code>start_field.sh</code>; <code>_common.sh</code> holds shared helpers. Older numbered launchers are kept.</td><td>Yes.</td></tr>
+<tr><td><code>docker/</code></td><td>both</td><td><code>docker/raspberrypi5/</code> builds the image that runs on every drone (<code>Dockerfile.onboard</code>, <code>compose.yaml</code>, <code>onboard.env.example</code>). It stays at this path because the Pi scripts use it. Other folders are upstream development images.</td><td>Yes, when the Pi image changes.</td></tr>
+<tr><td><code>deploy/</code></td><td><span class="tag ax">AERIXIS</span></td><td><code>systemd/</code>: services for a native (no Docker) Pi install; <code>services/</code>: mission manager service; <code>RASPI5_DEPLOYMENT_PACKAGE/</code>: the first Pi package (tracker install).</td><td>Rarely.</td></tr>
+<tr><td><code>tests/</code></td><td><span class="tag ax">AERIXIS</span></td><td><code>rescue/</code> integration tests across packages; <code>sitl_missions/</code> test KML areas for the simulator.</td><td>Yes, add tests here.</td></tr>
+<tr><td><code>tools/</code></td><td><span class="tag ax">AERIXIS</span></td><td><code>build_core.sh</code> (build everything), <code>check_stack.sh</code> (is the stack healthy), <code>plan_fleet.sh</code> (plan from a KML on the command line), <code>gcs_catalog/</code> (node catalog for the GCS).</td><td>Yes.</td></tr>
+<tr><td><code>docs/</code></td><td><span class="tag ax">AERIXIS</span></td><td><code>IMPLEMENTATION_STATUS.md</code> (what was done, day by day), <code>CODE_MAP.md</code>, <code>BT_NODE_GUIDE.md</code>, avoidance stages, bug audit, this guide.</td><td>Keep it up to date.</td></tr>
+<tr><td><code>legacy/</code></td><td><span class="tag ax">AERIXIS</span></td><td>Old logs and the first GCS integration, kept because you asked to keep them. Not built, not used.</td><td>No.</td></tr>
+<tr><td><code>rescue_ws/</code></td><td><span class="tag gen">build</span></td><td>A second colcon workspace that builds only the rescue packages. Its <code>src/</code> holds links into <code>aerixis/</code>; <code>scripts</code> is a link to <code>aerixis/onboard_tools</code>. Chapter 7 explains why.</td><td>Never edit inside; edit <code>aerixis/</code>.</td></tr>
+<tr><td><code>build/ install/ log/</code></td><td><span class="tag gen">generated</span></td><td>Output of <code>colcon build</code> for <code>framework/</code>, <code>drone_link</code> and <code>flight_controller</code>. Safe to delete and rebuild (it takes a long time).</td><td>Never.</td></tr>
+</table>
+</section>
+
+<!-- ======================================================= 4 FRAMEWORK -->
+<section class="chapter">
+<h2>4. <code>framework/</code>: AeroStack2 itself</h2>
+<p>AeroStack2 is layered. Low layers talk to the hardware; higher layers decide what to do. AERIXIS plugs in at three places: its own <b>platform</b> for PX4 (<code>aerixis/flight_controller/as2_platform_pixhawk</code>), its own <b>BT nodes</b> (inside <code>as2_behavior_tree</code>), and the <b>rescue runtime</b>, which sends motion references to the AeroStack2 controller.</p>
+
+<figure>
+<svg viewBox="0 0 720 250" width="100%" xmlns="http://www.w3.org/2000/svg">
+  <g font-size="10">
+  <rect x="10" y="8" width="700" height="34" rx="4" fill="#eee9f8" stroke="#5b3fa0"/><text x="22" y="29" font-weight="bold" fill="#5b3fa0">Mission layer</text><text x="160" y="29" fill="#16202c">as2_behavior_tree (BT runner + nodes) · as2_python_api (Python missions) · AERIXIS mission manager</text>
+  <rect x="10" y="50" width="700" height="34" rx="4" fill="#e6eef8" stroke="#1f5fa8"/><text x="22" y="71" font-weight="bold" fill="#1f5fa8">Behaviours</text><text x="160" y="71" fill="#16202c">as2_behaviors: take-off, land, go-to, follow path, follow reference, trajectory, payload, perception…</text>
+  <rect x="10" y="92" width="700" height="34" rx="4" fill="#e3f3ea" stroke="#1d7a45"/><text x="22" y="113" font-weight="bold" fill="#1d7a45">Motion</text><text x="160" y="113" fill="#16202c">as2_motion_reference_handlers (send position/speed/hover) → as2_motion_controller (PID / geometric)</text>
+  <rect x="10" y="134" width="700" height="34" rx="4" fill="#fbf0dc" stroke="#a86200"/><text x="22" y="155" font-weight="bold" fill="#a86200">Where am I</text><text x="160" y="155" fill="#16202c">as2_state_estimator (raw_odometry plugin): self_localization/pose, twist, TF earth → map → odom → base_link</text>
+  <rect x="10" y="176" width="700" height="34" rx="4" fill="#f3f5f8" stroke="#3a4757"/><text x="22" y="197" font-weight="bold" fill="#3a4757">Platform</text><text x="160" y="197" fill="#16202c">as2_core AerialPlatform + state machine; AERIXIS: as2_platform_pixhawk (PX4 over uXRCE-DDS)</text>
+  <rect x="10" y="218" width="700" height="26" rx="4" fill="#fff" stroke="#d5dbe3"/><text x="22" y="235" fill="#3a4757">Under all of it: as2_core (base node, TF helpers), as2_msgs (all message, service and action types)</text>
+  </g>
+</svg>
+<figcaption>Figure 2. AeroStack2's layers, top (decides) to bottom (hardware).</figcaption>
+</figure>
+
+<table>
+<tr><th style="width:24%">Package</th><th>What it does</th><th style="width:20%">Used by AERIXIS?</th></tr>
+<tr><td><code>aerostack2</code></td><td>Meta-package: lists all the others so one install pulls everything. No code.</td><td>build only</td></tr>
+<tr><td><code>as2_core</code> <span class="tag ch">changed</span></td><td>Base classes: <code>as2::Node</code>, <code>AerialPlatform</code> (the parent of every platform), the <b>platform state machine</b> (DISARMED → LANDED → TAKING_OFF → FLYING → LANDING, plus EMERGENCY), TF helpers, a synchronous service client.</td><td>Yes, everywhere.</td></tr>
+<tr><td><code>as2_msgs</code></td><td>All AeroStack2 message, service and action definitions (PlatformInfo, PlatformStatus, ControlMode, TakeOff, GoToWaypoint, Land…).</td><td>Yes.</td></tr>
+<tr><td><code>as2_aerial_platforms</code></td><td>Platforms for Gazebo and AeroStack2's own multirotor simulator. AERIXIS uses its own Pixhawk platform instead.</td><td>No (sim only).</td></tr>
+<tr><td><code>as2_behaviors</code> <span class="tag ch">changed</span></td><td>Behaviour servers (ROS actions): <code>as2_behaviors_motion</code> (takeoff, land, go_to, follow_path, follow_reference), <code>platform</code> (arm, offboard), <code>trajectory_generation</code>, <code>path_planning</code>, <code>payload</code>, <code>object_perception</code>, <code>param_estimation</code>, <code>swarm_flocking</code>.</td><td>Motion + platform: yes.</td></tr>
+<tr><td><code>as2_behavior_tree</code> <span class="tag ch">changed</span></td><td>The behaviour-tree runner <code>as2_behavior_tree_node</code> and its nodes. AERIXIS added the rescue nodes, structured execution events and safety nodes here (chapter 5).</td><td>Yes: runs every mission.</td></tr>
+<tr><td><code>as2_motion_controller</code> <span class="tag ch">changed</span></td><td>Controller node with plugins (<code>pid_speed_controller</code>, <code>differential_flatness_controller</code>, <code>geometric_controller</code>). Turns position/speed references into commands for the platform.</td><td>Yes.</td></tr>
+<tr><td><code>as2_motion_reference_handlers</code> <span class="tag ch">changed</span></td><td>Small helper classes to send a position, speed or hover reference and switch the controller mode.</td><td>Yes (behaviours use them).</td></tr>
+<tr><td><code>as2_state_estimator</code> <span class="tag ch">changed</span></td><td>Estimator node with plugins (<code>raw_odometry</code>, <code>ground_truth</code>, <code>mocap_pose</code>…). Publishes where the drone is and the TF frames; holds the GPS origin.</td><td>Yes (<code>raw_odometry</code>).</td></tr>
+<tr><td><code>as2_python_api</code> <span class="tag ch">changed</span></td><td>Python <code>DroneInterface</code> and the mission interpreter. Handy for scripts and tests.</td><td>Gateway and examples.</td></tr>
+<tr><td><code>as2_cli</code></td><td>The <code>as2</code> command-line helper (project lists).</td><td>No.</td></tr>
+<tr><td><code>as2_hardware_drivers</code></td><td>RealSense and USB camera drivers.</td><td>No (A8 has its own).</td></tr>
+<tr><td><code>as2_map_server</code></td><td>Occupancy maps for path planning.</td><td>No.</td></tr>
+<tr><td><code>as2_simulation_assets</code></td><td>Gazebo worlds and models.</td><td>Gazebo sim only.</td></tr>
+<tr><td><code>as2_user_interfaces</code></td><td>Keyboard teleoperation, alphanumeric viewer, RViz visualisation.</td><td>Handy for debugging.</td></tr>
+<tr><td><code>as2_utilities</code></td><td>Geozones, external objects to TF.</td><td>No.</td></tr>
+</table>
+<p class="small">The framework has about 560 C++ and Python files of its own (bundled third-party libraries in <code>thirdparties/</code> folders not counted).</p>
+</section>
+
+<!-- ======================================================= 5 CHANGES -->
+<section class="chapter">
+<h2>5. What AERIXIS changed inside AeroStack2</h2>
+<p>These are all the differences between <code>framework/</code> and the upstream AeroStack2 commit <code>19c39730</code>, found by comparing every file. Each change has a comment in the code saying why (search for <code>AERIXIS</code> or a date like <code>2026-11-01</code>).</p>
+
+<h3>New files (written for AERIXIS)</h3>
+<table>
+<tr><th style="width:44%">File (in <code>framework/as2_behavior_tree/</code>)</th><th>Why</th></tr>
+<tr><td><code>include/as2_behavior_tree/rescue_nodes.hpp</code></td><td>All AERIXIS tree nodes: 32 rescue actions, 23 conditions, and <code>StableFor</code>, <code>SafetyGate</code>, <code>FailureLatch</code>, <code>RecoverThenFail</code>. Rescue actions send JSON commands on <code>rescue/command</code> and wait for the answer.</td></tr>
+<tr><td><code>include/as2_behavior_tree/execution.hpp</code></td><td>Runs the tree and writes one structured event per status change, so the mission manager and the GCS know exactly what happened (<code>*.events.jsonl</code>).</td></tr>
+<tr><td><code>include/as2_behavior_tree/condition/is_person_detected.hpp</code></td><td>Condition node: is a person detected.</td></tr>
+<tr><td><code>resource/as2_mission_tree.xml</code>, <code>person_detection_check.xml</code></td><td>Example trees.</td></tr>
+<tr><td><code>tests/execution_gtest.cpp</code></td><td>Tests for the execution events.</td></tr>
+</table>
+
+<h3>Changed files</h3>
+<table>
+<tr><th style="width:44%">File</th><th>What changed, and why</th></tr>
+<tr><td><code>as2_behavior_tree/src/as2_behavior_tree_node.cpp</code> <span class="small">(227 lines)</span></td><td>Registers the rescue nodes; <code>describe_nodes</code> mode prints the node registry (the mission manager checks trees against it); publishes the node list before the first tick; emits <code>started</code>/<code>finished</code> events; cancel handling; Groot2 monitor optional.</td></tr>
+<tr><td><code>as2_behavior_tree/include/…/bt_service_node.hpp</code></td><td>Waiting for a service is now <b>bounded</b> (<code>wait_for_service_timeout</code>). Before, a missing service hung the runner forever and ignored cancel. This is where "Service set_offboard_mode not available after … ms" comes from.</td></tr>
+<tr><td><code>as2_behavior_tree/include/…/bt_action_node.hpp</code>, <code>CMakeLists.txt</code>, <code>package.xml</code>, launch file, <code>basic_mission.xml</code></td><td>Small build and wiring changes for the above.</td></tr>
+<tr><td><code>as2_core/src/platform_state_machine.cpp</code></td><td>New ways out of EMERGENCY (EMERGENCY → LAND → LANDING, EMERGENCY → DISARM → DISARMED). Before, a cancelled take-off left the drone armed in EMERGENCY for good.</td></tr>
+<tr><td><code>as2_core/src/aerial_platform.cpp</code></td><td>"Already armed / already in OFFBOARD" is now a success, not a failure.</td></tr>
+<tr><td><code>as2_core/include/…/synchronous_service_client.hpp</code></td><td>Optional response timeout: a lost answer no longer blocks the caller for good.</td></tr>
+<tr><td><code>as2_core/…/tf_utils.hpp</code>, motion behaviours (takeoff, land, go_to, follow_path, follow_reference)</td><td>"Could not get transform" warnings throttled to one per 5 s (they flooded the Pi log at 65 lines/s).</td></tr>
+<tr><td><code>as2_motion_reference_handlers/src/basic_motion_references.cpp</code></td><td>Setting the controller mode retries 3 times with a 3 s timeout instead of waiting forever.</td></tr>
+<tr><td><code>as2_motion_controller/src/controller_handler.cpp</code> (+ <code>hover_stop_gtest.cpp</code>)</td><td>Hover stops a little ahead along the current velocity (<code>hover_stop_ahead_s</code>, <code>hover_stop_max_m</code>) instead of snapping back.</td></tr>
+<tr><td><code>as2_state_estimator/plugins/raw_odometry/…/raw_odometry.hpp</code></td><td>The map frame is anchored at the GPS fix minus the odometry offset, and the origin can be replaced (log line "Origin replaced"): needed when the plan's origin is set on the drone.</td></tr>
+<tr><td><code>as2_python_api/…/ros2_adapter.py</code>, <code>trajectory_generation_behavior.py</code></td><td>Offboard before arm, and safer access to drone info, in the mission interpreter.</td></tr>
+<tr><td><code>as2_cli/projects.repos</code></td><td>Project list.</td></tr>
+</table>
+<div class="note"><b>Why so few changes</b>Most AERIXIS logic lives outside AeroStack2 on purpose. When AeroStack2 releases a new version, only the files above need to be merged by hand; everything in <code>aerixis/</code> keeps working through the same ROS topics and services.</div>
+</section>
+
+<!-- ======================================================= 6 AERIXIS -->
+<section class="chapter">
+<h2>6. <code>aerixis/</code>: the AERIXIS features</h2>
+<p>Each feature folder holds one or more ROS packages. The full file list with one line per file is in the appendix. Here: what each package is for and the files you open first.</p>
+
+<h3>drone_link / <code>as2_mavlink_gateway</code></h3>
+<p>The bridge between the telemetry radio (MAVLink) and the AERIXIS core on the drone. It sends heartbeats and telemetry to the GCS, carries the GCS's fleet commands (stage, start, status) in small authenticated frames, and turns arm, mode, take-off and land requests into AeroStack2 calls. It refuses a GCS disarm while flying, and runs arm/disarm in a worker thread so telemetry never freezes.</p>
+<table><tr><th style="width:32%">Open first</th><th>Why</th></tr>
+<tr><td><code>gateway_node.py</code> (881 lines)</td><td>The node. Health of the link ("waiting for mission interpreter" when the core is not ready), command handling.</td></tr>
+<tr><td><code>protocol.py</code></td><td>Pure conversion helpers (coordinates, controls, missions); easy to unit-test.</td></tr>
+<tr><td><code>launch/as2_stack.launch.py</code></td><td>Starts the PX4 platform stack and the gateway in one go.</td></tr></table>
+
+<h3>flight_controller / <code>as2_platform_pixhawk</code>, <code>px4_msgs</code>, <code>px4_vision</code></h3>
+<p><code>as2_platform_pixhawk</code> is the AeroStack2 platform for PX4: it subscribes to PX4's topics through uXRCE-DDS (<code>/fmu/out/…</code>), publishes them as AeroStack2 state, and sends setpoints, arm and mode commands (<code>/fmu/in/…</code>). It sends no setpoints when PX4 is not in Offboard (control ownership). <code>px4_msgs</code> holds PX4's message definitions (must match the PX4 firmware version). <code>px4_vision</code> holds AeroStack2's PX4 example missions and SITL configs.</p>
+<table><tr><th style="width:32%">Open first</th><th>Why</th></tr>
+<tr><td><code>src/pixhawk_platform.cpp</code> (1002 lines)</td><td>Arm, Offboard, take-off/land detection, setpoint streaming, "AERIXIS control stopped: PX4 disarmed".</td></tr></table>
+
+<h3>mission_planning / <code>as2_rescue_planner</code></h3>
+<p>Pure Python, no ROS. Turns a KML area (or "around the drones") into one route bundle and one tree per drone. The GCS has an exact copy in <code>~/aerixis_gcs/backend/planner/</code> (copied by <code>tools/sync_planner.sh</code>); the drone uses the same package to re-check bundles.</p>
+<table><tr><th style="width:32%">File</th><th>What it does</th></tr>
+<tr><td><code>mission.py</code></td><td>Entry point <code>plan_mission(request)</code>: reads the request, the area, the fleet; calls the rest; returns bundles and XML. <code>local_area_kml()</code> makes the square "around the drones". <code>validate_route_bundle()</code> is used onboard.</td></tr>
+<tr><td><code>kml.py</code></td><td>Reads KML safely: polygons, holes, no-fly zones, altitude meaning.</td></tr>
+<tr><td><code>geometry.py</code></td><td><code>PlannerRegion</code>: inside tests, segment tests, entry tests (also used by the onboard route check).</td></tr>
+<tr><td><code>coverage.py</code></td><td>Survey lanes (back and forth), splitting the area between drones (strips or squares), endurance check, lane ends kept 1 m inside the edge.</td></tr>
+<tr><td><code>bundle.py</code></td><td>Writes one drone's bundle (waypoints, region, origin, hashes).</td></tr>
+<tr><td><code>trees.py</code></td><td>Builds the XML trees of the built-in missions (the safety shell plus the mission body).</td></tr>
+<tr><td><code>features.py</code></td><td>Builds custom missions from simple choices (camera, geotag, orbit, drop, finish…).</td></tr>
+<tr><td><code>watch.py</code>, <code>cli.py</code></td><td>Watch stations for orbit missions; command-line planning.</td></tr></table>
+
+<h3>mission_manager / <code>as2_mission_manager</code></h3>
+<p>Runs on the drone. It owns the mission files: receives a tree and bundle, checks them, stores them durably, starts the BT runner as a separate process, follows its events, cancels it, and reports a small status for the radio.</p>
+<table><tr><th style="width:32%">File</th><th>What it does</th></tr>
+<tr><td><code>manager.py</code></td><td>Stage, start, cancel, reconcile; starts <code>as2_behavior_tree_node</code> with the staged XML; reads the node registry (<code>describe_nodes</code>).</td></tr>
+<tr><td><code>validation.py</code></td><td>Checks each tree: known node types, required ports, numbers in range, speed and height limits, no <code>{blackboard}</code> remapping.</td></tr>
+<tr><td><code>server.py</code></td><td>The authenticated mission API (token; TLS beyond the Pi itself).</td></tr>
+<tr><td><code>events.py</code></td><td>Reads the runner's events; decides the mission outcome (SUCCESS, FAILURE, ERROR…).</td></tr>
+<tr><td><code>observer.py</code>, <code>status_delta.py</code></td><td>Reads platform state without commanding; sends only what changed over the radio.</td></tr></table>
+
+<h3>rescue_actions / <code>as2_rescue_runtime</code> and <code>as2_rescue_rate_gate</code></h3>
+<p>The biggest AERIXIS package (6 500 lines, 24 test files). Everything the drone does between "the tree asks" and "PX4 moves". Many small nodes, each with one job. <code>as2_rescue_rate_gate</code> (C++) forwards fast topics (pose, IMU, TF) at a lower rate so the Python nodes do not use all the CPU.</p>
+<table><tr><th style="width:32%">File</th><th>What it does</th></tr>
+<tr><td><code>runtime_node.py</code></td><td>The <code>rescue_runtime</code> node: receives <code>rescue/command</code>, runs the operation, publishes <code>rescue/state</code> and <code>rescue/result</code>, hands motion to AeroStack2. "Vehicle readiness lost" is logged here.</td></tr>
+<tr><td><code>engine.py</code></td><td>The operations themselves (take-off, survey leg, pause/resume, return, land…), interruptible; asks <code>rescue_route</code> to approve each leg ("Route approval lost during motion").</td></tr>
+<tr><td><code>vision_ops.py</code></td><td>Camera-guided moves with the A8: track, approach overhead, geotag, orbit, drop, gimbal search.</td></tr>
+<tr><td><code>route_node.py</code></td><td>The <code>rescue_route</code> node: approves a leg only if it matches the stored bundle and stays inside the area; watches the 3 m corridor while flying.</td></tr>
+<tr><td><code>safety.py</code></td><td>Safety decisions; missing evidence never gives permission.</td></tr>
+<tr><td><code>fc_guardian.py</code> + <code>guardian.py</code></td><td>Emergency RTL/LAND straight to PX4 when the core stops.</td></tr>
+<tr><td><code>avoidance.py</code>, <code>swarm*.py</code>, <code>mesh_bridge.py</code></td><td>AI avoidance in flight, drone-to-drone ownership of people, the LoRa / IP mesh link.</td></tr>
+<tr><td><code>payload_node.py</code>, <code>gimbal_node.py</code>, <code>geolocat*.py</code>, <code>surface_node.py</code></td><td>Servo drops with a durable journal, gimbal control, turning a camera ray into latitude/longitude.</td></tr>
+<tr><td><code>track_logger.py</code>, <code>fc_health_node.py</code></td><td>Flight log of aiming and tracking; flight-controller health for the GCS.</td></tr>
+<tr><td><code>launch/onboard.launch.py</code></td><td>Everything one drone runs onboard (except radios and camera).</td></tr></table>
+
+<h3>camera_tracking / <code>as2_a8_tracker</code>, <code>as2_rescue_perception</code></h3>
+<p><code>as2_a8_tracker</code> runs the person detector (YOLO26n) and tracker (NanoTrack, OC-SORT) on the Hailo AI HAT, drives the SIYI A8 gimbal, and bridges to ROS (<code>vision/target</code>, <code>gimbal/state</code>). <code>sim_vision_node.py</code> fakes all of it in SITL with exactly the same messages. <code>as2_rescue_perception</code> is the older RTSP + NCNN path, kept.</p>
+<table><tr><th style="width:32%">File</th><th>What it does</th></tr>
+<tr><td><code>tracker/src/hybrid_tracker.py</code> (2 563 lines)</td><td>The tracker process: camera, detection, tracking, gimbal aiming.</td></tr>
+<tr><td><code>tracker/src/as2_link.py</code></td><td>Link to AERIXIS: measured gimbal attitude, mission commands, video recording.</td></tr>
+<tr><td><code>as2_a8_tracker/bridge_node.py</code></td><td>ROS side of the tracker.</td></tr>
+<tr><td><code>as2_a8_tracker/vision_schema.py</code></td><td>One message schema for real and simulated vision.</td></tr></table>
+
+<h3>collision_avoidance / <code>as2_rescue_avoidance</code></h3>
+<p>Drone-to-drone avoidance: ORCA safety shield (runs onboard), rules for right of way, and a learned "brain" trained on the laptop (<code>train.py</code>, <code>sim.py</code>, <code>evaluate.py</code>). The onboard runtime uses <code>brain.py</code> + <code>orca.py</code> through <code>avoidance.py</code>.</p>
+
+<h3>onboard_tools/</h3>
+<p>Scripts, not a ROS package. <code>as2_onboard_service.py</code> (the headless onboard service for Docker/systemd), <code>as2_pi_launcher.py</code> (Pi window), <code>onboard_web.py</code> (onboard control panel, port 8090), <code>onboard_links.py</code> (how each link starts), <code>mission_cli.py</code> (plan/stage/start from a terminal), <code>mesh_check.py</code>, <code>sitl_onboard.sh</code> and <code>sitl_mission_test.sh</code> (simulator), <code>px4_failsafe_params.py</code>, <code>fc_usb_dds_handover.py</code>.</p>
+</section>
+
+<!-- ======================================================= 7 BUILD -->
+<section class="chapter">
+<h2>7. Building: the two workspaces</h2>
+<p>There are two colcon workspaces, built one after the other. The second one is built on top of the first (it "sources" the first one's <code>install/</code>).</p>
+<table>
+<tr><th style="width:20%">Workspace</th><th>Builds</th><th style="width:30%">Output</th></tr>
+<tr><td>Main: <code>~/aerostack2</code></td><td><code>framework/</code> (AeroStack2), <code>aerixis/drone_link</code>, <code>aerixis/flight_controller</code></td><td><code>~/aerostack2/build</code>, <code>install</code>, <code>log</code></td></tr>
+<tr><td>Rescue: <code>~/aerostack2/rescue_ws</code></td><td>The rescue packages: planner, mission manager, runtime, rate gate, tracker, perception, avoidance</td><td><code>rescue_ws/build</code>, <code>install</code>, <code>log</code></td></tr>
+</table>
+<p><b>How the main build skips the rescue packages:</b> the rescue feature folders contain an empty file named <code>COLCON_IGNORE</code>. <b>How the rescue build finds them:</b> <code>rescue_ws/src/</code> holds symbolic links to the packages in <code>aerixis/</code>. So you edit files in <code>aerixis/</code>, and the rescue workspace builds them.</p>
+<pre>cd ~/aerostack2 && tools/build_core.sh            # both workspaces
+cd ~/aerostack2 && tools/build_core.sh rescue     # only the rescue packages (about 3 s)
+cd ~/aerostack2 && tools/build_core.sh main as2_behavior_tree   # one main-workspace package</pre>
+<div class="warn"><b>Three build traps</b>
+1) Use <code>PYTHONNOUSERSITE=1</code> (the script does): a setuptools in <code>~/.local</code> breaks the Python packages' build.<br>
+2) Python packages are installed with links: a change to a <code>.py</code> file in <code>aerixis/</code> is used at once, but a new file, a new entry point or a launch change needs a rebuild.<br>
+3) C++ changes (<code>rescue_nodes.hpp</code>, <code>pixhawk_platform.cpp</code>…) always need a rebuild, and then the Pi image must be rebuilt before a real drone has them.</div>
+<p><b>Getting a terminal ready</b> (every new terminal):</p>
+<pre>source /opt/ros/humble/setup.bash
+source ~/aerostack2/install/setup.bash
+source ~/aerostack2/rescue_ws/install/setup.bash</pre>
+</section>
+
+<!-- ======================================================= 8 STARTING -->
+<section class="chapter">
+<h2>8. Starting things: launch, docker, deploy</h2>
+<table>
+<tr><th style="width:24%">Script</th><th>What it starts</th></tr>
+<tr><td><code>launch/sim.sh</code></td><td>The laptop simulator: PX4 SITL (SIH or Gazebo) for N drones, plus the onboard stack of every simulated drone (<code>onboard_tools/sitl_onboard.sh</code>). ROS domain 37. Used by the GCS Connect page.</td></tr>
+<tr><td><code>launch/onboard.sh</code></td><td>The onboard stack on a Pi (or companion computer) and its control panel.</td></tr>
+<tr><td><code>launch/gcs.sh</code></td><td>The ground station (web GCS + MAVLink link).</td></tr>
+<tr><td><code>launch/start_field.sh</code></td><td>The real field set-up from the GCS laptop (no simulation).</td></tr>
+<tr><td><code>launch/_common.sh</code></td><td>Shared helpers (where the GCS is, background processes, logs).</td></tr>
+<tr><td><code>launch/1_…, 2_…, 3_…, start_*.sh, stop_*.sh</code></td><td>Older launchers, kept working.</td></tr>
+</table>
+
+<h3>On the Raspberry Pi: Docker</h3>
+<p>Each drone runs the image built from <code>docker/raspberrypi5/Dockerfile.onboard</code>. <code>compose.yaml</code> defines the <code>onboard</code> service (and an optional <code>gui</code>). The volume <b><code>as2-data</code></b> is mounted at <code>/data</code>: settings, pairing token, staged missions, payload journal and logs live there, so they survive image updates. The drone's identity is in <code>onboard.env</code> (copy of <code>onboard.env.example</code>):</p>
+<pre>AS2_DRONE_ID=drone0      # namespace /drone0
+AS2_SYSTEM_ID=1          # = PX4 MAV_SYS_ID of this aircraft
+ROS_DOMAIN_ID=0
+ROS_LOCALHOST_ONLY=1     # ROS traffic never leaves the Pi</pre>
+<div class="warn"><b>Do not delete</b> the <code>as2-data</code> volume or <code>onboard.env</code>: they hold the drone's pairing token and its mission history.</div>
+
+<h3>Native install: <code>deploy/systemd/</code></h3>
+<p><code>as2-rescue.target</code> groups <code>as2-onboard.service</code> (the core), <code>as2-fc-link.service</code> (link to PX4) and <code>as2-fc-guardian.service</code> (emergency path, started separately so it survives a core crash); settings in <code>as2-rescue.env</code>.</p>
+</section>
+
+<!-- ======================================================= 9 WHAT RUNS -->
+<section class="chapter">
+<h2>9. What runs on one drone</h2>
+<p>The onboard service starts several processes. Each is a ROS node in the drone's namespace (for example <code>/drone0</code>). In the simulator the same set runs once per simulated drone.</p>
+<table>
+<tr><th style="width:24%">Process / node</th><th style="width:22%">Package</th><th>Job</th></tr>
+<tr><td><code>MicroXRCEAgent</code></td><td>(PX4 tool)</td><td>Connects ROS 2 to PX4 (uXRCE-DDS).</td></tr>
+<tr><td><code>platform</code></td><td><code>as2_platform_pixhawk</code></td><td>AeroStack2 platform for PX4: state, arm, offboard, setpoints.</td></tr>
+<tr><td><code>state_estimator</code></td><td><code>as2_state_estimator</code></td><td>Where the drone is (pose, twist, TF), the GPS origin.</td></tr>
+<tr><td><code>controller</code></td><td><code>as2_motion_controller</code></td><td>Position/speed control towards references.</td></tr>
+<tr><td><code>TakeoffBehavior</code>, <code>LandBehavior</code>, <code>GoToBehavior</code>, <code>FollowPathBehavior</code>…</td><td><code>as2_behaviors_motion</code></td><td>The motion actions used by the runtime and the tree.</td></tr>
+<tr><td><code>rescue_runtime</code></td><td><code>as2_rescue_runtime</code></td><td>Runs rescue operations for the tree.</td></tr>
+<tr><td><code>rescue_route</code></td><td><code>as2_rescue_runtime</code></td><td>Approves every leg against the stored bundle.</td></tr>
+<tr><td><code>payload_aux</code>, <code>a8_gimbal</code>, <code>geolocator</code>, <code>rescue_surface</code>, <code>a8_camera_transform</code></td><td><code>as2_rescue_runtime</code></td><td>Drops, gimbal, geotags, ground height, camera frame.</td></tr>
+<tr><td><code>swarm_agent</code>, <code>mesh_bridge</code>, <code>delivery_zone</code></td><td><code>as2_rescue_runtime</code></td><td>Other drones, the mesh radio, delivery zones.</td></tr>
+<tr><td><code>fc_health</code>, <code>track_logger</code>, <code>rate_gate</code></td><td>runtime / rate gate</td><td>FC health for the GCS, flight log, slower copies of fast topics.</td></tr>
+<tr><td><code>fc_guardian</code></td><td><code>as2_rescue_runtime</code></td><td>Emergency RTL/LAND to PX4; own rate gate.</td></tr>
+<tr><td>A8 tracker + <code>bridge_node</code> (or <code>sim_vision_node</code>)</td><td><code>as2_a8_tracker</code></td><td>People and gimbal.</td></tr>
+<tr><td>mission manager (<code>server.py</code>)</td><td><code>as2_mission_manager</code></td><td>Mission API; starts the BT runner when a mission starts.</td></tr>
+<tr><td><code>as2_behavior_tree_node</code></td><td><code>as2_behavior_tree</code></td><td><b>Only while a mission runs</b>: one process per mission.</td></tr>
+<tr><td>MAVLink gateway</td><td><code>as2_mavlink_gateway</code></td><td>Radio link to the GCS.</td></tr>
+</table>
+<p class="small">The names in your logs match these: <code>[drone0.rescue_runtime]</code>, <code>[drone0.GoToBehavior]</code>, <code>[drone0.platform]</code>, <code>[drone0.fc_guardian]</code>.</p>
+</section>
+
+<!-- ======================================================= 10 MISSION FLOW -->
+<section class="chapter">
+<h2>10. One mission from the map to the motors</h2>
+<figure>
+<svg viewBox="0 0 720 300" width="100%" xmlns="http://www.w3.org/2000/svg">
+  <defs><marker id="b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" fill="#3a4757"/></marker></defs>
+  <g font-size="9.5" fill="#16202c">
+  <rect x="8" y="10" width="128" height="58" rx="4" fill="#f3f5f8" stroke="#9aa5b3"/><text x="16" y="28" font-weight="bold">1 Plan (GCS)</text><text x="16" y="43">plan_mission():</text><text x="16" y="57">XML + bundle per drone</text>
+  <rect x="152" y="10" width="128" height="58" rx="4" fill="#f3f5f8" stroke="#9aa5b3"/><text x="160" y="28" font-weight="bold">2 Stage (radio)</text><text x="160" y="43">fleet.py → gateway</text><text x="160" y="57">→ mission manager</text>
+  <rect x="296" y="10" width="128" height="58" rx="4" fill="#e6eef8" stroke="#1f5fa8"/><text x="304" y="28" font-weight="bold">3 Validate</text><text x="304" y="43">validation.py +</text><text x="304" y="57">validate_route_bundle</text>
+  <rect x="440" y="10" width="128" height="58" rx="4" fill="#e6eef8" stroke="#1f5fa8"/><text x="448" y="28" font-weight="bold">4 Start</text><text x="448" y="43">manager.py starts</text><text x="448" y="57">as2_behavior_tree_node</text>
+  <rect x="584" y="10" width="128" height="58" rx="4" fill="#e6eef8" stroke="#1f5fa8"/><text x="592" y="28" font-weight="bold">5 Tick (10 ms)</text><text x="592" y="43">tree nodes answer</text><text x="592" y="57">RUNNING / SUCCESS…</text>
+  <rect x="440" y="104" width="272" height="58" rx="4" fill="#fff" stroke="#1f5fa8"/><text x="448" y="122" font-weight="bold">6 A rescue node is ticked</text><text x="448" y="137">publishes {"operation":"SurveyWaypoint",…}</text><text x="448" y="151">on rescue/command, then waits</text>
+  <rect x="152" y="104" width="272" height="58" rx="4" fill="#fff" stroke="#1f5fa8"/><text x="160" y="122" font-weight="bold">7 rescue_runtime → engine.py</text><text x="160" y="137">asks rescue_route: is this leg allowed?</text><text x="160" y="151">(bundle waypoint, inside the area)</text>
+  <rect x="8" y="104" width="128" height="58" rx="4" fill="#fff" stroke="#1f5fa8"/><text x="16" y="122" font-weight="bold">8 Approved</text><text x="16" y="137">engine starts GoTo</text><text x="16" y="151">(AeroStack2 action)</text>
+  <rect x="8" y="198" width="128" height="58" rx="4" fill="#fff" stroke="#9aa5b3"/><text x="16" y="216" font-weight="bold">9 Controller</text><text x="16" y="231">motion references →</text><text x="16" y="245">controller → platform</text>
+  <rect x="152" y="198" width="128" height="58" rx="4" fill="#fff" stroke="#9aa5b3"/><text x="160" y="216" font-weight="bold">10 PX4</text><text x="160" y="231">/fmu/in setpoints;</text><text x="160" y="245">motors move</text>
+  <rect x="296" y="198" width="272" height="58" rx="4" fill="#fff" stroke="#1f5fa8"/><text x="304" y="216" font-weight="bold">11 Leg done</text><text x="304" y="231">runtime publishes rescue/result SUCCESS;</text><text x="304" y="245">the tree node answers SUCCESS, next node</text>
+  <rect x="584" y="198" width="128" height="58" rx="4" fill="#f3f5f8" stroke="#9aa5b3"/><text x="592" y="216" font-weight="bold">12 Report</text><text x="592" y="231">events.jsonl → status</text><text x="592" y="245">→ radio → GCS</text>
+  </g>
+  <g stroke="#3a4757" stroke-width="1.3" fill="none" marker-end="url(#b)">
+   <path d="M136 39H150"/><path d="M280 39H294"/><path d="M424 39H438"/><path d="M568 39H582"/>
+   <path d="M648 68V86H600V102"/><path d="M440 133H426"/><path d="M152 133H138"/><path d="M72 162V196"/><path d="M136 227H150"/>
+   <path d="M280 227H294"/><path d="M568 227H582"/>
+  </g>
+</svg>
+<figcaption>Figure 3. The life of a mission. Steps 6 to 11 repeat for every leg.</figcaption>
+</figure>
+
+<table>
+<tr><th style="width:15%">Step</th><th style="width:38%">Code</th><th>What can go wrong here</th></tr>
+<tr><td>1 Plan</td><td>GCS <code>POST /api/plan/kml</code> → <code>backend/planner_bridge.py</code> → <code>mission.plan_mission()</code> → <code>coverage.py</code>, <code>bundle.py</code>, <code>trees.py</code> / <code>features.py</code></td><td>Area invalid, endurance budget exceeded, lane spacing too wide for the camera.</td></tr>
+<tr><td>2 Stage</td><td>GUI Upload → <code>/api/fleet/command {action: stage}</code> → <code>as2_link/fleet.py</code> → radio frames (<code>radio_rpc.py</code>) → gateway → <code>as2_mission_manager/server.py</code></td><td>Radio acknowledgement timed out; drone not paired; wrong token.</td></tr>
+<tr><td>3 Validate</td><td><code>manager.py</code> → <code>validation.py</code> (XML against the registry) and <code>validate_route_bundle</code></td><td>Unknown port, missing input, out-of-range speed or height, hash mismatch.</td></tr>
+<tr><td>4 Start</td><td><code>manager.py</code> starts <code>as2_behavior_tree_node</code> with the XML (Safety switch must be READY on the GCS)</td><td>Safety switch SAFE; not on the ground; lockout after the last flight.</td></tr>
+<tr><td>5 Tick</td><td><code>as2_behavior_tree_node.cpp</code> + <code>execution.hpp</code>; nodes in <code>rescue_nodes.hpp</code> and <code>plugins/</code></td><td>Service not available (Offboard, Arm); vehicle not healthy within 10 s.</td></tr>
+<tr><td>6 to 8 Leg</td><td><code>rescue_nodes.hpp RescueAction</code> → <code>runtime_node.py</code> → <code>engine.py</code> → <code>route_node.py approval()</code></td><td>Route refused (leg outside the area); requested waypoint differs from the bundle; origin mismatch.</td></tr>
+<tr><td>9 to 10 Fly</td><td>AeroStack2 <code>GoToBehavior</code> → <code>as2_motion_controller</code> → <code>as2_platform_pixhawk</code> → PX4</td><td>Drift; left the approved corridor (3 m); PX4 failsafe; lost position.</td></tr>
+<tr><td>11 to 12 Report</td><td><code>rescue/result</code>, <code>rescue/state</code>; <code>events.py</code>; <code>status_delta.py</code>; GCS polls <code>/api/fleet</code></td><td>Stale status in the GCS when the radio is weak.</td></tr>
+</table>
+</section>
+
+<!-- ======================================================= 11 TOPICS -->
+<section class="chapter">
+<h2>11. ROS topics and services of one drone</h2>
+<p>All names below live under the drone namespace, for example <code>/drone0/rescue/state</code>. Collected from the code (<code>create_publisher</code>, <code>create_subscription</code>, <code>create_service</code>).</p>
+<div class="two">
+<table>
+<tr><th>Topic</th><th>Meaning</th></tr>
+<tr><td><code>rescue/command</code></td><td>Tree → runtime: start/cancel an operation (JSON).</td></tr>
+<tr><td><code>rescue/state</code></td><td>Runtime → tree and GCS: flags (VehicleHealthy, HumanDetected…), current operation, geotags.</td></tr>
+<tr><td><code>rescue/result</code></td><td>Runtime → tree: SUCCESS or FAILURE of one command.</td></tr>
+<tr><td><code>rescue/route_request</code>, <code>rescue/route</code>, <code>rescue/route_health</code></td><td>Leg approval asks and answers; route node errors.</td></tr>
+<tr><td><code>rescue/target_fix</code>, <code>rescue/observations</code></td><td>Geotag fixes and observations.</td></tr>
+<tr><td><code>rescue/track_log</code></td><td>Flight log events (also written to <code>track-*.jsonl</code>).</td></tr>
+<tr><td><code>vision/target</code>, <code>vision/frame</code>, <code>vision/command</code></td><td>Tracker output; frames; commands to the tracker (release, record…).</td></tr>
+<tr><td><code>gimbal/state</code>, <code>gimbal/track_request</code></td><td>Measured gimbal angles; aiming requests.</td></tr>
+<tr><td><code>perception/tracks</code></td><td>Person tracks.</td></tr>
+<tr><td><code>motion_reference/pose</code>, <code>…/twist</code></td><td>Runtime → controller: where to go, how fast.</td></tr>
+</table>
+<table>
+<tr><th>Topic / service</th><th>Meaning</th></tr>
+<tr><td><code>self_localization/pose</code>, <code>…/twist</code></td><td>Estimator: where the drone is.</td></tr>
+<tr><td><code>platform/info</code></td><td>Armed, offboard, state (LANDED, FLYING…).</td></tr>
+<tr><td><code>sensor_measurements/gps</code></td><td>GPS fix.</td></tr>
+<tr><td><code>fc_guardian/state</code>, <code>…/request</code>, <code>…/set_action</code></td><td>Emergency path state and requests (RTL or LAND).</td></tr>
+<tr><td><code>fc/health</code></td><td>FC health summary for the drone card.</td></tr>
+<tr><td><code>payload/actuate</code>, <code>…/status</code>, <code>…/sensors</code></td><td>Servo drops and their feedback.</td></tr>
+<tr><td><code>swarm/request</code>, <code>…/assignments</code>, <code>…/status</code>, <code>…/peer_tx</code>, <code>…/peer_rx</code>, <code>…/radio_health</code></td><td>Swarm and mesh.</td></tr>
+<tr><td><code>avoidance/enabled</code></td><td>AI avoidance on/off.</td></tr>
+<tr><td>service <code>set_arming_state</code>, <code>set_offboard_mode</code></td><td>Arm, Offboard (used by tree nodes).</td></tr>
+<tr><td>service <code>rescue/reconcile_ground</code></td><td>Clear a lockout on the ground.</td></tr>
+<tr><td>service <code>set_origin</code>, <code>get_origin</code>, <code>controller/set_control_mode</code></td><td>Origin, controller mode.</td></tr>
+<tr><td><code>/fmu/in/…</code>, <code>/fmu/out/…</code></td><td>PX4's own topics (no namespace prefix in some set-ups).</td></tr>
+</table>
+</div>
+</section>
+
+<!-- ======================================================= 12 METHOD -->
+<section class="chapter">
+<h2>12. Debugging: the method</h2>
+<p>A drone problem always happens in one <b>layer</b>. Find the layer first, then the file. Go down the ladder and stop at the first layer that looks wrong.</p>
+<figure>
+<svg viewBox="0 0 720 230" width="100%" xmlns="http://www.w3.org/2000/svg">
+ <g font-size="9.5" fill="#16202c">
+ <rect x="10" y="6" width="700" height="24" rx="3" fill="#f3f5f8" stroke="#9aa5b3"/><text x="20" y="22"><tspan font-weight="bold">1 GCS</tspan>  — GUI shows it? server answers /api/state, /api/fleet? → browser console, GCS log, backend/server.py</text>
+ <rect x="10" y="34" width="700" height="24" rx="3" fill="#f3f5f8" stroke="#9aa5b3"/><text x="20" y="50"><tspan font-weight="bold">2 Radio</tspan>  — heartbeat age, Connected / ERROR on the drone card → as2_link/mavlink_bridge.py, fleet.py, radio_rpc.py</text>
+ <rect x="10" y="62" width="700" height="24" rx="3" fill="#e6eef8" stroke="#1f5fa8"/><text x="20" y="78"><tspan font-weight="bold">3 Gateway</tspan>  — "waiting for mission interpreter" = core not ready → as2_mavlink_gateway/gateway_node.py</text>
+ <rect x="10" y="90" width="700" height="24" rx="3" fill="#e6eef8" stroke="#1f5fa8"/><text x="20" y="106"><tspan font-weight="bold">4 Mission manager</tspan>  — staged? validated? execution state and detail → manager.py, validation.py, events.py</text>
+ <rect x="10" y="118" width="700" height="24" rx="3" fill="#e6eef8" stroke="#1f5fa8"/><text x="20" y="134"><tspan font-weight="bold">5 Tree</tspan>  — which node failed first? → &lt;mission&gt;.events.jsonl, the GCS live tree, rescue_nodes.hpp</text>
+ <rect x="10" y="146" width="700" height="24" rx="3" fill="#e6eef8" stroke="#1f5fa8"/><text x="20" y="162"><tspan font-weight="bold">6 Rescue runtime</tspan>  — WARN lines "… failed: …" → runtime_node.py, engine.py, route_node.py, vision_ops.py</text>
+ <rect x="10" y="174" width="700" height="24" rx="3" fill="#f3f5f8" stroke="#9aa5b3"/><text x="20" y="190"><tspan font-weight="bold">7 AeroStack2</tspan>  — behaviours, controller, estimator, platform → GoToBehavior / platform log lines</text>
+ <rect x="10" y="202" width="700" height="24" rx="3" fill="#f3f5f8" stroke="#9aa5b3"/><text x="20" y="218"><tspan font-weight="bold">8 PX4</tspan>  — mode, arming, failsafe, sensors → px4 log, QGroundControl, fc/health</text>
+ </g>
+</svg>
+<figcaption>Figure 4. The debugging ladder. The first wrong layer from the top is where to look.</figcaption>
+</figure>
+
+<h3>The five questions, in this order</h3>
+<ol class="steps">
+<li><b>What exactly did the system say?</b> Copy the full message. Messages are written to be unique: search for them in the code (chapter 15) and you land on the line that produced them.</li>
+<li><b>Which node of the tree failed first?</b> Open the mission's <code>events.jsonl</code>; the first <code>"status":"FAILURE"</code> that is not a parent of another failure is the real one. Everything after it is the recovery.</li>
+<li><b>What did the drone know at that moment?</b> Position, flags, the leg it was on: the onboard log and <code>track-*.jsonl</code> have the aircraft position with every event.</li>
+<li><b>Can I repeat it without flying?</b> Most decisions are pure Python functions with no ROS (planner, <code>geometry.py</code>, <code>validation.py</code>, <code>safety.py</code>, <code>guardian.py</code>, <code>protocol.py</code>). Feed them the stored bundle or numbers from the log in a short Python script.</li>
+<li><b>Write a test that fails, then fix, then see it pass.</b> Put it in the package's <code>test/</code> folder. Check the test really fails without your fix.</li>
+</ol>
+<div class="tip"><b>Most useful habit</b>Before changing code, save the evidence: the mission ID, its XML, bundle and events files, and the onboard log lines around the failure time. A simulator restart or a new mission makes them harder to find.</div>
+</section>
+
+<!-- ======================================================= 13 LOGS -->
+<section class="chapter">
+<h2>13. Where the logs and saved files are</h2>
+<h3>Laptop simulator (SIH or Gazebo)</h3>
+<table>
+<tr><th style="width:47%">Path</th><th>What is in it</th></tr>
+<tr><td><code>~/.local/share/as2-sitl/logs/drone0_onboard.log</code></td><td><b>Start here.</b> Every onboard node's output for drone 0: runtime, behaviours, platform, estimator, track logger.</td></tr>
+<tr><td><code>~/.local/share/as2-sitl/logs/drone0_guardian.log</code></td><td>FC guardian of drone 0.</td></tr>
+<tr><td><code>~/.local/share/as2-sitl/logs/drone0_sim_vision.log</code></td><td>Simulated camera and tracker.</td></tr>
+<tr><td><code>~/.local/share/as2-sitl/logs/px4_0.log</code></td><td>PX4 of drone 0 (modes, failsafes, EKF).</td></tr>
+<tr><td><code>~/.local/share/as2-sitl/missions/drone0/&lt;id&gt;.xml</code></td><td>The tree the drone stored (exactly what ran).</td></tr>
+<tr><td><code>…/missions/drone0/&lt;id&gt;.bundle.json</code></td><td>Its route bundle: waypoints, region (area), origin.</td></tr>
+<tr><td><code>…/missions/drone0/&lt;id&gt;.events.jsonl</code></td><td>Every node status change, then the final <code>"event":"finished"</code> with outcome and detail.</td></tr>
+<tr><td><code>…/missions/drone0/state.json</code>, <code>pairing.token</code></td><td>Manager state (staged mission, last execution); pairing secret.</td></tr>
+<tr><td><code>~/.local/share/as2-sitl/rescue/drone0/rescue.json</code></td><td>Runtime durable state (geotags, payload journal).</td></tr>
+<tr><td><code>~/.local/share/as2-rescue-logs/track-*.jsonl</code></td><td>Track logger flight log: aiming, tracking, operations, with positions.</td></tr>
+<tr><td><code>~/.local/share/aerixis/logs/</code></td><td>Simulator control: <code>sitl-onboard.log</code>, <code>px4.log</code>, <code>gcs.log</code>, <code>gazebo-gui.log</code>.</td></tr>
+<tr><td><code>~/aerixis_gcs/mission_records/</code></td><td>GCS archive of every mission (Simulation/ and Real_Hardware/).</td></tr>
+</table>
+<h3>On a real drone (Pi, Docker)</h3>
+<table>
+<tr><th style="width:47%">Where</th><th>What</th></tr>
+<tr><td>Volume <code>as2-data</code> at <code>/data</code> in the container</td><td>Settings, pairing token, staged missions (same files as above), payload journal, logs.</td></tr>
+<tr><td><code>docker compose logs -f onboard</code> (in <code>docker/raspberrypi5</code>)</td><td>Live output of the onboard service.</td></tr>
+<tr><td>Onboard control panel <code>http://&lt;pi-address&gt;:8090</code></td><td>Links, FC, camera, logs, pairing token; camera preview on port 8080.</td></tr>
+<tr><td><code>journalctl -u as2-onboard -u as2-fc-guardian</code> (native install)</td><td>Service logs without Docker.</td></tr>
+</table>
+<h3>Ground station</h3>
+<p>GCS server log (<code>~/.local/share/aerixis/logs/gcs.log</code> when started by the simulator scripts, or the terminal that runs <code>start_gcs.sh</code>); the GUI's Logs page; <code>curl localhost:8765/api/state</code> shows the last 100 log lines in <code>logs</code>.</p>
+</section>
+
+<!-- ======================================================= 14 COMMANDS -->
+<section class="chapter">
+<h2>14. Commands for looking inside</h2>
+<p>First prepare the terminal (chapter 7) and pick the right ROS domain: <code>export ROS_DOMAIN_ID=37</code> for the laptop simulator; on the Pi use a shell inside the container (<code>docker compose exec onboard bash</code>), where it is already set.</p>
+<pre># what is running
+ros2 node list
+ros2 topic list | grep drone0
+ros2 topic echo /drone0/rescue/state --once          # all flags and the current operation
+ros2 topic echo /drone0/rescue/result                # each command's SUCCESS / FAILURE
+ros2 topic echo /drone0/platform/info --once         # armed, offboard, LANDED/FLYING
+ros2 topic echo /drone0/self_localization/pose --once
+ros2 topic hz /drone0/self_localization/pose         # is it alive, how fast
+ros2 topic echo /drone0/rescue/route_health          # why a leg was refused
+ros2 service call /drone0/rescue/reconcile_ground std_srvs/srv/Trigger   # clear a ground lockout (drone on the ground only)
+
+# the behaviour-tree node registry (what the drone accepts)
+~/aerostack2/install/as2_behavior_tree/lib/as2_behavior_tree/as2_behavior_tree_node \
+    --ros-args -p describe_nodes:=true | grep AS2_BT_REGISTRY
+
+# logs
+grep -n "WARN\|ERROR\|failed" ~/.local/share/as2-sitl/logs/drone0_onboard.log | tail -30
+tail -5 ~/.local/share/as2-sitl/missions/drone0/*.events.jsonl
+
+# the ground station
+curl -s localhost:8765/api/state | python3 -m json.tool | less
+curl -s localhost:8765/api/fleet | python3 -m json.tool | less
+
+# tools in this repository
+~/aerostack2/tools/check_stack.sh                       # is the stack healthy
+python3 ~/aerostack2/aerixis/onboard_tools/mission_cli.py --help    # plan / stage / start from a terminal
+python3 ~/aerostack2/aerixis/onboard_tools/mesh_check.py --help     # does the mesh meet what the swarm needs
+~/aerostack2/aerixis/onboard_tools/sitl_mission_test.sh             # one-command SITL mission test</pre>
+<h3>Replaying a decision in Python, without flying</h3>
+<p>Example: was the leg from where the drone stood to the next waypoint allowed? (This is how the 13 November bug was found.)</p>
+<pre>cd ~/aerostack2/aerixis/mission_planning/as2_rescue_planner
+PYTHONNOUSERSITE=1 python3 - &lt;&lt;'EOF'
+import json, glob, os
+from as2_rescue_planner.geometry import PlannerRegion
+f = sorted(glob.glob(os.path.expanduser('~/.local/share/as2-sitl/missions/drone0/*.bundle.json')), key=os.path.getmtime)[-1]
+b = json.load(open(f))['bundle']; r = b['region']
+area = PlannerRegion(r['shell'], r.get('holes') or [], r.get('exclusions') or [])
+start = (50.09, -25.48)                       # where the drone was (from the log)
+for w in b['coverage']['waypoints']:
+    g = w['pose'][:2]
+    print(g, 'inside:', area.contains(g), 'leg ok:', area.contains_segment(start, g),
+          'entry ok:', area.contains_entry_segment(start, g))
+EOF</pre>
+</section>
+
+<!-- ======================================================= 15 ERRORS -->
+<section class="chapter">
+<h2>15. Error message to source file</h2>
+<p>Paths are relative to <code>~/aerostack2</code> unless they start with <code>aerixis_gcs/</code>. Line numbers are from 14 November 2026; search for the message if they moved.</p>
+<table>
+<tr><th style="width:33%">Message (as you see it)</th><th style="width:33%">Comes from</th><th>Usual meaning, what to check</th></tr>
+<tr><td>Route refused: Requested transit crosses outside/excluded area</td><td><code>aerixis/rescue_actions/as2_rescue_runtime/…/route_node.py:217</code></td><td>The leg from the drone's position to the next waypoint leaves the area. Check the bundle region and the drone position (replay, chapter 14).</td></tr>
+<tr><td>Route approval lost during motion: Aircraft left the approved leg corridor</td><td><code>route_node.py:210</code> (check), <code>engine.py:433</code> (message)</td><td>The drone flew more than <code>corridor_tolerance_m</code> (3 m) off the straight leg. Look at tracking accuracy: controller, wind, estimator.</td></tr>
+<tr><td>Requested waypoint differs from staged route</td><td><code>route_node.py:199</code></td><td>The tree and the stored bundle do not match (different upload or edited XML).</td></tr>
+<tr><td>Aircraft and KML planner use different geographic origins</td><td><code>route_node.py:190</code></td><td>The drone's origin is not the plan's origin; wait on the ground for the origin switch.</td></tr>
+<tr><td>Altitude datum (height above take-off) not verified…</td><td><code>route_node.py:180</code></td><td>Aircraft profile: altitude frame not verified.</td></tr>
+<tr><td>Vehicle readiness lost: …</td><td><code>runtime_node.py:537</code>, <code>engine.py:366</code></td><td>FC data old or incomplete, unhealthy vehicle. The text in brackets says which input is stale.</td></tr>
+<tr><td>Service set_offboard_mode not available after … ms</td><td><code>framework/as2_behavior_tree/…/bt_service_node.hpp:91</code></td><td>The platform node is not answering: platform crashed, wrong namespace, or the stack is stuck (restart it).</td></tr>
+<tr><td>Dynamic blackboard remapping is not yet supported…</td><td><code>aerixis/mission_manager/…/validation.py:78</code></td><td>A <code>{key}</code> in the XML. Use fixed values.</td></tr>
+<tr><td>… is missing input: …  /  Unknown port … on …</td><td><code>validation.py:71</code>, <code>:76</code></td><td>Tree made for different drone software. Rebuild or update the planner and the image together.</td></tr>
+<tr><td>Endurance budget exceeded for: drone0</td><td><code>aerixis/mission_planning/…/coverage.py:368</code></td><td>Area too big for the drones' endurance (Plan page: endurance per aircraft).</td></tr>
+<tr><td>Radio acknowledgement timed out; inspect onboard status…</td><td><code>aerixis_gcs/as2_link/radio_rpc.py:37</code> (also onboard <code>radio_rpc.py</code>)</td><td>No answer over the radio: link down, wrong port (simulator: UDP 14555), or the onboard stack is not running.</td></tr>
+<tr><td>AS2 platform, estimator, and mission interpreter connected / missing "mission interpreter"</td><td><code>aerixis/drone_link/as2_mavlink_gateway/…/gateway_node.py:426</code></td><td>The gateway cannot see a core part yet; normal for a few seconds after start.</td></tr>
+<tr><td>Safety switch is SAFE: switch it to READY…</td><td><code>aerixis_gcs/backend/server.py:304</code></td><td>The GCS safety switch blocks Start (menu: Safety).</td></tr>
+<tr><td>Origin replaced (was …)</td><td><code>framework/as2_state_estimator/…/raw_odometry.hpp:295</code></td><td>Normal when a plan with a new origin is staged on the ground.</td></tr>
+<tr><td>Could not get transform: …</td><td><code>as2_core/utils/tf_utils.hpp</code>, behaviours</td><td>TF not available yet (no GPS origin). Throttled to once per 5 s.</td></tr>
+</table>
+</section>
+
+<!-- ======================================================= 16 REAL BUG -->
+<section class="chapter">
+<h2>16. A real bug, found step by step</h2>
+<p>On 13 November 2026 a Swarm coverage mission "around the drones" (50 m) flew, came home and landed, but ended <b>FAILURE</b>. This is how it was found, using only the method of chapter 12.</p>
+<ol class="steps">
+<li><b>The message.</b> The GCS log said <code>SurveyWaypoint failed: Route refused: Requested transit crosses outside/excluded area</code>. Searching the code for "crosses outside" led to <code>route_node.py</code> line 217: the onboard route check refused a leg.</li>
+<li><b>Which node.</b> The mission's <code>events.jsonl</code> showed the failure in <code>CheckpointedCoverage</code> after <code>leg_0_end</code>, then <code>Recovery → ReturnAndLand</code> (that is why it still landed safely).</li>
+<li><b>What the drone knew.</b> The onboard log's track-logger line just before the WARN gave the position: <code>[50.09, -25.48, 14.96]</code>. The bundle (<code>…bundle.json</code>) gave the area edge at x = 49.9959 m and the waypoints at x = 49.996 m.</li>
+<li><b>Repeat without flying.</b> The replay script of chapter 14 showed: every waypoint was outside the area by 0.09 mm (49.996 &gt; 49.9959, because waypoints are rounded to millimetres), and the drone had stopped 9 cm past the lane end. The next leg ran along the edge without ever coming back inside, so <code>contains_entry_segment</code> was false. The check was right; the plan was wrong.</li>
+<li><b>Test, fix, test.</b> A new test (<code>test_lane_ends_stay_inside_after_rounding_and_overshoot</code>) reproduced it and failed. The fix in <code>coverage.py</code> keeps lane ends 1 m inside the edge (<code>EDGE_MARGIN_M</code>) and ends lanes before holes. The test passed, the test also failed again with the margin set to 0, and all other tests stayed green. The GCS copy was updated with <code>tools/sync_planner.sh</code>.</li>
+<li><b>Fly again.</b> The leg along the edge was approved and flown. A different, new failure then showed up ("left the approved leg corridor", the simulated drone drifting 3 to 4 m): a separate problem, recorded in <code>docs/IMPLEMENTATION_STATUS.md</code>, not mixed into this fix.</li>
+</ol>
+<div class="note"><b>The lesson</b>The first error message pointed straight at the file. The stored mission files (XML, bundle, events) plus one log line were enough to rebuild the exact situation in ten lines of Python, without the simulator.</div>
+</section>
+
+<!-- ======================================================= 17 TESTS -->
+<section class="chapter">
+<h2>17. Tests: how to run them</h2>
+<table>
+<tr><th style="width:30%">Package</th><th>Command (after preparing the terminal, chapter 7)</th><th style="width:14%">Tests (14 Nov)</th></tr>
+<tr><td>Planner</td><td><code>cd ~/aerostack2/aerixis/mission_planning/as2_rescue_planner &amp;&amp; PYTHONNOUSERSITE=1 python3 -m pytest -q test</code></td><td>92 pass</td></tr>
+<tr><td>Mission manager</td><td><code>cd ~/aerostack2/aerixis/mission_manager/as2_mission_manager &amp;&amp; PYTHONNOUSERSITE=1 python3 -m pytest -q test</code></td><td>20 pass</td></tr>
+<tr><td>Rescue runtime</td><td><code>cd ~/aerostack2/aerixis/rescue_actions/as2_rescue_runtime &amp;&amp; PYTHONNOUSERSITE=1 python3 -m pytest -q test</code></td><td>253 pass, 1 known LoRa mesh failure</td></tr>
+<tr><td>Avoidance</td><td><code>cd ~/aerostack2/aerixis/collision_avoidance/as2_rescue_avoidance &amp;&amp; python3 -m pytest -q test</code></td><td>30 pass</td></tr>
+<tr><td>Gateway, tracker</td><td>same command in <code>aerixis/drone_link/as2_mavlink_gateway</code>, <code>aerixis/camera_tracking/as2_a8_tracker</code></td><td>25 / 15</td></tr>
+<tr><td>Ground station</td><td><code>cd ~/aerixis_gcs &amp;&amp; PYTHONPATH=backend:as2_link python3 -m pytest -q tests</code></td><td>42 pass</td></tr>
+<tr><td>Behaviour tree (C++)</td><td><code>cd ~/aerostack2 &amp;&amp; colcon test --packages-select as2_behavior_tree &amp;&amp; colcon test-result --verbose</code></td><td>gtest</td></tr>
+<tr><td>A whole mission</td><td><code>~/aerostack2/aerixis/onboard_tools/sitl_mission_test.sh</code>, or the GCS with the light simulator</td><td>flight</td></tr>
+</table>
+<p>Run one test: add <code>-k name</code>. Stop at the first failure: add <code>-x</code>. See prints: add <code>-s</code>.</p>
+</section>
+
+<!-- ======================================================= 18 WHERE -->
+<section class="chapter">
+<h2>18. Where to change what</h2>
+<table>
+<tr><th style="width:36%">I want to…</th><th>Change</th></tr>
+<tr><td>change how lanes, areas or the drone split are made</td><td><code>aerixis/mission_planning/…/coverage.py</code>, <code>geometry.py</code>; then <code>~/aerixis_gcs/tools/sync_planner.sh</code></td></tr>
+<tr><td>change a mission's tree</td><td><code>trees.py</code> (built-in) or <code>features.py</code> (custom); sync the planner</td></tr>
+<tr><td>add a mission parameter</td><td><code>trees.py</code> defaults + the node's port in <code>framework/as2_behavior_tree/…/rescue_nodes.hpp</code> + <code>mission.py</code> options + GCS <code>page-plan.js</code> option list; rebuild; new Pi image</td></tr>
+<tr><td>add a new tree node</td><td><code>rescue_nodes.hpp</code> (register it) + the operation in <code>engine.py</code> or <code>vision_ops.py</code> + tests; rebuild; new Pi image</td></tr>
+<tr><td>change how a drone tracks, orbits, geotags, drops</td><td><code>aerixis/rescue_actions/…/vision_ops.py</code> (tests: <code>test/test_vision_ops.py</code>)</td></tr>
+<tr><td>change which legs are allowed, or the corridor</td><td><code>route_node.py</code> (parameters <code>corridor_tolerance_m</code>, <code>max_entry_transit_m</code>)</td></tr>
+<tr><td>change safety rules (healthy, battery, geofence)</td><td><code>safety.py</code>, <code>runtime_node.py</code>; emergency path: <code>guardian.py</code></td></tr>
+<tr><td>change what trees the drone accepts</td><td><code>aerixis/mission_manager/…/validation.py</code></td></tr>
+<tr><td>change the radio protocol</td><td>both sides: <code>aerixis_gcs/as2_link/radio_rpc.py</code>, <code>radio_codec.py</code> and the onboard <code>radio.py</code>, <code>radio_rpc.py</code>, gateway</td></tr>
+<tr><td>change the PX4 bridge</td><td><code>aerixis/flight_controller/as2_platform_pixhawk/src/pixhawk_platform.cpp</code>; rebuild main workspace</td></tr>
+<tr><td>ship any onboard change to a drone</td><td>rebuild the Pi image (<code>docker/raspberrypi5</code>, see <code>docker/raspberrypi5/README.md</code>)</td></tr>
+</table>
+</section>
+
+<!-- ======================================================= APPENDIX -->
+<section class="chapter appendix">
+<h2>A. Appendix: every AERIXIS file and what it does</h2>
+<p>Generated from the code by <code>docs/guide_src/build_guide.py</code>: one line per code file, with its length and the first line of its own description (docstring or header comment). Tests, build output and model files are left out.</p>
+<!--APPENDIX-->
+</section>
+
+</body>
+</html>

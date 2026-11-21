@@ -1,0 +1,173 @@
+"""Authenticated request/reply over bounded radio fragments.
+
+2026-11-18: the client resends a request that got no reply (lost chunk at range) until its deadline.
+Safe for commands too: a resend carries the SAME request_id and body, and RadioRelay answers a repeat
+from its reply cache (or ignores it while the first is still running) - the mission manager runs each
+request at most once."""
+from concurrent.futures import ThreadPoolExecutor
+import json
+import os
+import threading
+import time
+import uuid
+import urllib.parse
+import urllib.request
+import urllib.error
+try:
+    from .radio import encode,Receiver,authentic_expiry
+except ImportError:
+    from radio_codec import encode,Receiver,authentic_expiry
+MESSAGE_TYPE=42001
+
+class RadioClient:
+    STALL_S=1.5   # no new chunk for this long while a reply is incomplete: ask again
+    frame_gap=.04 # between request frames; the bridge sets 0.1 on a telemetry radio (its buffer overflows)
+    def __init__(self,send):
+        self.send=send;self.lock=threading.RLock();self.bus=threading.Lock();self.pending={};self.outcomes=[]
+    def receive(self,system,frame):
+        with self.lock:
+            for key,item in list(self.pending.items()):
+                if item['system']!=system:continue
+                item['last_rx']=time.monotonic()      # chunks are arriving (stall detection in request)
+                value=item['receiver'].accept(frame)
+                if value and value.get('request_id')==key:
+                    item['response']=value;item['event'].set()
+    def transfer_stats(self):
+        """Chunks received so far of each reply still being assembled (2026-11-18 diagnostics)."""
+        with self.lock:
+            out=[]
+            for item in self.pending.values():
+                for transfer in item['receiver'].pending.values():out.append([len(transfer['parts']),transfer['count']])
+            return out
+    def request(self,profile,path,body=None,timeout=25):
+        system=int(profile['system_id']);key=profile['token'].encode();identity=uuid.uuid4().hex
+        item=dict(system=system,event=threading.Event(),receiver=Receiver(key,time.time),response=None)
+        request=dict(request_id=identity,drone_id=profile['drone_id'],path=path,body=body)
+        frames=encode(request,key,time.time(),ttl=60)
+        if len(frames)>200:raise ValueError('XML/request too large for this radio profile; reduce mission size')
+        # One in-flight transfer on a shared serial transport; polling cannot interleave uploads.
+        with self.bus:
+            with self.lock:self.pending[identity]=item
+            try:
+                # The time limit counts from the end of sending: a paced 200-frame upload takes ~20 s on a radio.
+                deadline=time.monotonic()+timeout+len(frames)*self.frame_gap;attempts=0
+                status=path.startswith('/api/status')
+                while True:
+                    if attempts:frames=encode(request,key,time.time(),ttl=60)   # new transfer id, same request
+                    sent=time.monotonic()
+                    for frame in frames:self.send(system,frame);time.sleep(self.frame_gap)
+                    attempts+=1
+                    # Wait for the reply. Before its first chunk: 6 s plus twice the send time (the onboard
+                    # manager may be working). Once chunks flow: resend when they stop for STALL_S with the
+                    # reply still incomplete - the relay repeats the SAME frames, the gaps fill (2026-11-18).
+                    # Status: first chunk normally within ~0.5 s, so a lost request is resent after 2.5 s.
+                    sent_end=time.monotonic();first_wait=(2.5 if status else 6.0)+2*(sent_end-sent)
+                    while not item['event'].is_set():
+                        now=time.monotonic()
+                        if now>=deadline:break
+                        last=item.get('last_rx',0.0)
+                        if last>sent_end:
+                            if now-last>self.STALL_S:break
+                        elif now-sent_end>first_wait:break
+                        item['event'].wait(min(0.1,deadline-now))
+                    if item['event'].is_set() or deadline-time.monotonic()<1.0:break
+                    # A status poll to a silent aircraft (switched off, out of range) gives up after the first
+                    # wait as before: on a shared radio it must not hold the link for the others.
+                    # (one resend of a lost status request; a silent aircraft frees the radio after ~5.5 s)
+                    if status and not item.get('last_rx') and attempts>=2:break
+                with self.lock:self.attempts_total=getattr(self,'attempts_total',0)+attempts
+                if not item['event'].is_set():
+                    with self.lock:
+                        got=[[len(t['parts']),t['count'],sorted(set(range(t['count']))-set(t['parts']))] for t in item['receiver'].pending.values()]
+                        self.outcomes=(self.outcomes+[dict(path=path.split('?')[0],ok=False,chunks=got,t=round(time.time()))])[-20:]
+                    raise ValueError('Radio acknowledgement timed out; inspect onboard status before retrying')
+                with self.lock:self.outcomes=(self.outcomes+[dict(path=path.split('?')[0],ok=True,t=round(time.time()))])[-20:]
+                response=item['response']
+                if response.get('drone_id')!=profile['drone_id']:raise ValueError('Radio drone identity mismatch')
+                if 'error' in response:raise ValueError(response['error'])
+                return response['result']
+            finally:
+                with self.lock:self.pending.pop(identity,None)
+
+class RadioRelay:
+    ALLOWED={'/api/status','/api/registry','/api/mission/stage','/api/mission/start','/api/mission/cancel','/api/mission/reconcile','/api/avoidance'}
+    TTL=60   # every sender stamps expires = its clock + 60 s (encode(..., ttl=60))
+    def __init__(self,drone_id,key,send,endpoint='http://127.0.0.1:8790',clock_file=None,clock=time.time,log=None):
+        parsed=urllib.parse.urlparse(endpoint)
+        if parsed.scheme!='http' or parsed.hostname not in ('127.0.0.1','localhost') or parsed.path or parsed.username or parsed.password or parsed.query or parsed.fragment:
+            raise ValueError('Radio relay only forwards to a loopback mission manager')
+        self.drone_id=drone_id;self.key=key;self.send=send;self.endpoint=endpoint
+        self.base_clock=clock;self.offset=0.0;self.clock_file=clock_file;self.log=log or (lambda text:None)
+        self.newest_gcs=self.saved_gcs=self._load_newest()
+        self.receiver=Receiver(key,self.now);self.executor=ThreadPoolExecutor(max_workers=1);self.lock=threading.Lock();self.pending=set();self.cache={}
+    def now(self):return self.base_clock()+self.offset
+    def follow_clock(self,frame):
+        """2026-11-19: in the field the Pi has no time source (no RTC battery, no internet): it boots at its last
+        saved time, days behind, and Receiver silently dropped every GCS request ('expires' outside our window)
+        while MAVLink telemetry kept working - mission manager ERROR away from Wi-Fi. An AUTHENTIC frame (HMAC)
+        outside our window now sets this relay's clock to the GCS's. Replay guard: never to a GCS time at or
+        before the newest one already seen (kept in clock_file across reboots), so recorded frames cannot
+        wind it back."""
+        expires=authentic_expiry(frame,self.key)
+        if expires is None:return
+        gcs=expires-self.TTL;now=self.now()
+        if not now<=expires<=now+301:
+            if gcs<=self.newest_gcs:return
+            self.offset=gcs-self.base_clock()
+            self.log('Radio clock now follows the GCS: moved %+.0f s (no time source on this computer)'%(gcs-now))
+        if gcs>self.newest_gcs:
+            self.newest_gcs=gcs
+            if self.clock_file and gcs-self.saved_gcs>=30:self._save_newest()
+    def _load_newest(self):
+        try:
+            with open(self.clock_file) as stream:return float(json.load(stream)['newest_gcs_time'])
+        except (OSError,TypeError,ValueError,KeyError):return 0.0
+    def _save_newest(self):
+        try:
+            temp=str(self.clock_file)+'.tmp'
+            with open(temp,'w') as stream:json.dump(dict(newest_gcs_time=self.newest_gcs),stream)
+            os.replace(temp,self.clock_file);self.saved_gcs=self.newest_gcs
+        except OSError:pass
+    def receive(self,frame):
+        with self.lock:
+            self.follow_clock(frame)
+            value=self.receiver.accept(frame)
+            if not value:return
+            identity=value.get('request_id')
+            if not isinstance(identity,str) or len(identity)!=32 or value.get('drone_id')!=self.drone_id:return
+            fingerprint=json.dumps(value,sort_keys=True)
+            if identity in self.cache:
+                # 2026-11-18: a repeat gets the SAME frames again (same transfer id), so the GCS merges
+                # them with the chunks it already has; a fresh encoding could never fill the gaps.
+                old,frames=self.cache[identity]
+                if old==fingerprint:self.executor.submit(self.send_frames,frames)
+                return
+            if identity in self.pending or len(self.pending)>=4:return
+            self.pending.add(identity);self.executor.submit(self.forward,value,fingerprint)
+    def encode_reply(self,value):
+        frames=encode(value,self.key,self.now(),ttl=self.TTL)
+        if len(frames)>200:frames=encode(dict(request_id=value['request_id'],drone_id=self.drone_id,error='Response exceeds radio profile limit'),self.key,self.now())
+        return frames
+    def send_frames(self,frames):
+        for frame in frames:self.send(frame);time.sleep(.04)
+    def reply(self,value):
+        self.send_frames(self.encode_reply(value))
+    def forward(self,value,fingerprint):
+        response=dict(request_id=value['request_id'],drone_id=self.drone_id)
+        try:
+            path=value['path'];body=value.get('body');base,_,query=path.partition('?')
+            # Only the status poll takes a query (its delta cursors); nothing else may.
+            if base not in self.ALLOWED or (query and base!='/api/status') or (base in ('/api/status','/api/registry'))!=(body is None):raise ValueError('Unsupported radio API request')
+            req=urllib.request.Request(self.endpoint+path,data=None if body is None else json.dumps(body).encode(),headers={'Authorization':'Bearer '+self.key.decode(),'Content-Type':'application/json'})
+            try:
+                with urllib.request.urlopen(req,timeout=10) as stream:result=json.load(stream)
+            except urllib.error.HTTPError as exc:
+                result=json.loads(exc.read(4096));raise ValueError(result.get('error','Onboard HTTP failure')) from None
+            response['result']=result
+        except Exception as exc:response['error']=str(exc)[:300]
+        frames=self.encode_reply(response)
+        with self.lock:
+            self.pending.discard(value['request_id']);self.cache[value['request_id']]=(fingerprint,frames)
+            if len(self.cache)>256:self.cache.pop(next(iter(self.cache)))
+        self.send_frames(frames)
+    def close(self):self.executor.shutdown(wait=False,cancel_futures=True)

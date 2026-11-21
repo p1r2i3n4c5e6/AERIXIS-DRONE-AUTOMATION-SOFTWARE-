@@ -41,14 +41,16 @@ fi
 # PX4 >= 1.15: the world SDF loads no systems; they come from server.config, PX4's plugins from
 # build/.../gz_plugins. `make px4_sitl gz_x500` sources this file; running the binary directly
 # did not, so Gazebo published no IMU/baro/mag at all (PX4 1.16 + Harmonic, 2026-10-24).
+# Callers may bring their own model/world folders (AERIXIS rescue arena, 2026-10-31); keep them.
+caller_models="${PX4_GZ_MODELS:-}"; caller_worlds="${PX4_GZ_WORLDS:-}"
 if [[ -f "$rootfs/rootfs/gz_env.sh" ]]; then
   # shellcheck disable=SC1091
   set +u; source "$rootfs/rootfs/gz_env.sh"; set -u   # it appends to possibly unset variables
 fi
 
 # Gazebo resource paths: PX4 models/worlds + any extras
-export PX4_GZ_MODELS="$px4_dir/Tools/simulation/gz/models"
-export PX4_GZ_WORLDS="$px4_dir/Tools/simulation/gz/worlds"
+export PX4_GZ_MODELS="${caller_models:-$px4_dir/Tools/simulation/gz/models}"
+export PX4_GZ_WORLDS="${caller_worlds:-$px4_dir/Tools/simulation/gz/worlds}"
 export GZ_SIM_RESOURCE_PATH="$PX4_GZ_MODELS:$PX4_GZ_WORLDS${GZ_SIM_RESOURCE_PATH:+:$GZ_SIM_RESOURCE_PATH}"
 
 # PX4 lockstep requires a work dir for params/logs; use a per-instance scratch dir.
@@ -61,7 +63,7 @@ export CCACHE_DISABLE=1
 printf '[run_px4_sitl] Starting PX4 SITL + %s\n' "$(gz sim --version 2>/dev/null | head -1)"
 printf '  Binary  : %s\n' "$px4_bin"
 printf '  World   : %s\n' "$PX4_GZ_WORLD"
-printf '  Model   : %s @ %s\n' "$PX4_GZ_MODEL" "$PX4_GZ_MODEL_POSE"
+printf '  Model   : %s @ %s\n' "${PX4_SIM_MODEL:-$PX4_GZ_MODEL}" "$PX4_GZ_MODEL_POSE"
 printf '  DDS ns  : %s\n' "$PX4_UXRCE_DDS_NS"
 printf '  Work dir: %s\n' "$work_dir"
 

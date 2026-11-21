@@ -1,0 +1,9 @@
+{
+  "pairs": 200,
+  "same_best_cell": 0.82,
+  "centre_diff_px_median": 0.8318881608872764,
+  "centre_diff_px_p99": 4.598349296605623,
+  "score_diff_median": 4.678964614868164e-05,
+  "score_diff_p99": 0.0015202176570891515,
+  "passed": true
+}

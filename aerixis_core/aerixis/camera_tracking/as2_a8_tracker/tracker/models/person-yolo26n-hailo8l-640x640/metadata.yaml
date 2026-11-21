@@ -1,0 +1,6 @@
+task: detect
+imgsz: [640, 640]
+names:
+  0: person
+hailo_decoder: yolo26_one2one
+description: Operator's YOLO26n person detector (640, 1 class) on the Hailo-8L AI HAT. Quantized AP50 0.495 vs 0.532 float (128 held-out images); 16-bit heads, DFC 3.34.0

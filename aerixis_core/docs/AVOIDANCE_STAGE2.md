@@ -15,7 +15,7 @@ the Pi, not on drones yet.
   outputs 0 = plain ORCA, so training starts from the baseline (checked by a test).
 - **Shield**: ORCA with right-hand passing checks the brain's velocity every 0.1 s; the executed velocity
   is always ORCA-safe. The existing gates (10 m stop, holds, return heights) stay underneath in flight.
-- **Size and speed**: 2 hidden layers of 64, 28 KB file (`rescue_ws/src/as2_rescue_avoidance/models/brain.npz`,
+- **Size and speed**: 2 hidden layers of 64, 28 KB file (`aerixis/collision_avoidance/as2_rescue_avoidance/models/brain.npz`,
   installed to `share/as2_rescue_avoidance/models`), NumPy only, ~8 µs per decision on the laptop CPU.
 - **Training**: PPO, one network shared by all drones, each learns from its own view only; 13 CPU
   workers simulate, the RTX 4050 learns; random mix of all 5 encounter families and all 3 links.
@@ -28,7 +28,7 @@ the Pi, not on drones yet.
 | 2 | + progress capped at mission speed, overspeed penalty | safe, but learned to slow down: only discounting pushed it to finish; time got worse every validation (x1.15 → x1.19). Stopped at 50. |
 | 3 | + time cost 0.4 per 0.5 s until done, closeness band 12 m, −2 per step under 10 m | x1.074 after 10 iterations, best x1.056 at iteration 20, then flat (x1.06–1.09) for 100 iterations; stopped at 120. **Shipped: iteration 20** (selection: collisions, then time under 10 m, then completed, then time, on 450 validation episodes). |
 
-Logs and histories of all three runs: `rescue_ws/src/as2_rescue_avoidance/models/`. Training 10 M+, validation
+Logs and histories of all three runs: `aerixis/collision_avoidance/as2_rescue_avoidance/models/`. Training 10 M+, validation
 500 000+ and test 100 000+ seeds never overlap.
 
 ## Test — 9 000 unseen encounters (seeds 100 000–100 299, 5 families x 3 links x 300, both policies)
@@ -70,7 +70,7 @@ ORCA's overtaking problem. One regression: in crowds 3 of 900 missions did not f
 ## Reproduce
 
 ```bash
-cd rescue_ws/src/as2_rescue_avoidance
+cd aerixis/collision_avoidance/as2_rescue_avoidance
 PYTHONPATH=$PWD python3 -m as2_rescue_avoidance.train --iterations 120 --out models/brain
 PYTHONPATH=$PWD python3 -m as2_rescue_avoidance.evaluate --policies orca,learned --model models/brain.npz --seed-start 100000 --out results/stage2
 ```

@@ -1,0 +1,93 @@
+/* stamp: AERIXIS Mission Control — second layout ("next", 2026-11-07), standard tech product shell after Hallmark rules.
+   shell: top bar (brand + workspace tabs + status) · context bar (step + flight controls) · centred content (max 1360px,
+   Operations full-bleed) · status bar. Only next.html loads this file; the original layout (index.html) is unchanged.
+   Colours, type and components come from hallmark.css tokens; this file only arranges. */
+
+.nx-hidden{display:none!important}
+
+/* ---------- shell ---------- */
+.layout-next .nx-app{display:grid!important;grid-template-columns:minmax(0,1fr)!important;
+  grid-template-rows:56px auto minmax(0,1fr) 34px;height:100vh;min-width:0}
+.layout-next .nx-main{height:auto;min-height:0;display:flex;flex-direction:column}
+
+/* ---------- top bar ---------- */
+.layout-next .nx-top{display:flex;align-items:center;gap:var(--space-sm);padding:0 var(--space-lg);height:56px;
+  background:var(--color-paper);border-bottom:1px solid var(--color-line)}
+.layout-next .nx-brand{flex-direction:row;align-items:center;margin:0 var(--space-xs) 0 0;padding:6px 8px;border-radius:var(--radius-input)}
+.layout-next .nx-brand:hover{background:var(--color-well)}
+.layout-next .nx-brand .brand-logo{width:118px;height:auto}
+:root:not([data-theme=dark]) .layout-next .nx-logo-dark,:root[data-theme=dark] .layout-next .nx-logo-light{display:none}
+
+/* Workspace tabs: label + quiet icon, the current one underlined in the accent. */
+.layout-next .nx-tabs{display:flex;flex:1 1 auto;flex-direction:row;align-items:stretch;gap:2px;height:56px;padding:0;margin:0;
+  overflow-x:auto;overflow-y:hidden;scrollbar-width:none;min-width:0}
+.layout-next #steps.nx-tabs{flex-direction:row;padding:0;gap:2px}
+.layout-next .nx-tabs::-webkit-scrollbar{display:none}
+.layout-next .nx-tabs .step{display:inline-flex;align-items:center;gap:7px;width:auto;height:56px;padding:0 12px;border:0;border-radius:0;
+  background:none!important;box-shadow:none!important;white-space:nowrap;flex:none}
+.layout-next .nx-tabs .step small,.layout-next .nx-tabs .step .tick{display:none}
+.layout-next .nx-tabs .step b{color:var(--color-ink-2);font:600 var(--text-md)/1 var(--font-body)}
+.layout-next .nx-tabs .step .step-ic{width:auto;height:auto;color:var(--color-ink-3)}
+.layout-next .nx-tabs .step .step-ic svg{width:17px;height:17px}
+.layout-next .nx-tabs .step:hover b{color:var(--color-ink)}
+.layout-next .nx-tabs .step.active b{color:var(--color-ink)}
+.layout-next .nx-tabs .step.active .step-ic{color:var(--color-accent)}
+.layout-next .nx-tabs .step.active::before{content:"";position:absolute;left:12px;right:12px;top:auto;bottom:0;width:auto;height:2px;
+  border-radius:2px 2px 0 0;background:var(--color-accent);box-shadow:none}
+.layout-next .nx-tabs .step.done .step-ic{color:var(--color-ok)}
+.layout-next .nx-tabs .step.active.done .step-ic{color:var(--color-accent)}
+.layout-next .nx-tabs .oc-step{margin-left:var(--space-xs)}
+.layout-next .nx-tabs .oc-step b{display:none}
+.layout-next .nx-top .pill,.layout-next .nx-top .btn,.layout-next .nx-top .icon-btn{flex:none;white-space:nowrap}
+@media (max-width:1280px){.layout-next #mode-pill{display:none}}
+.layout-next .nx-top .top-spacer{display:none}
+
+/* ---------- context bar ---------- */
+.layout-next .nx-context{display:flex;align-items:center;flex-wrap:wrap;gap:var(--space-xs) var(--space-md);padding:10px var(--space-lg);
+  background:var(--color-surface);border-bottom:1px solid var(--color-line)}
+.layout-next .nx-context .crumbs{display:flex;align-items:baseline;gap:var(--space-xs)}
+.layout-next .nx-context .crumbs h1{font-size:var(--text-lead);font-weight:600}
+.layout-next .nx-context .top-spacer{flex:1}
+
+/* Flight controls: one compact row, state colours kept by flightctl.js classes. */
+.layout-next .nx-fc .fc-group{display:flex;align-items:center;margin:0;padding:0}
+.layout-next .nx-fc .side-div{display:none}
+.layout-next .nx-fc .fc-grid{display:flex;flex-wrap:wrap;gap:6px;margin:0;padding:0;grid-template-columns:none}
+.layout-next .nx-fc .fc-btn{width:auto;height:32px;min-width:0;padding:0 11px;grid-column:auto;font-size:var(--text-sm);
+  background:var(--color-raised);border-radius:var(--radius-input);box-shadow:none;color:var(--color-ink)!important}
+.layout-next .nx-fc .fc-btn .fc-text,.layout-next .nx-fc .fc-btn b,.layout-next .nx-fc .fc-btn span{color:inherit!important}
+.layout-next .nx-fc .fc-btn:hover{background:var(--color-well)}
+.layout-next .nx-fc .fc-btn .fc-ic svg{width:15px;height:15px}
+.layout-next .nx-fc .fc-label,.layout-next .nx-fc .fc-pick{display:none}
+
+/* ---------- content ---------- */
+.layout-next .page-wrap{padding:var(--space-lg) var(--space-lg) var(--space-xl)}
+.layout-next .page-wrap.flush{padding:0}
+.layout-next .page:not(.full){max-width:1360px;margin:0 auto}
+.layout-next .page-intro{margin-bottom:var(--space-lg)}
+.layout-next .page-intro h2{font-size:30px}
+
+/* ---------- status bar ---------- */
+.layout-next .nx-status{display:flex;align-items:center;gap:var(--space-md);padding:0 var(--space-lg);height:34px;min-width:0;
+  background:var(--color-paper);border-top:1px solid var(--color-line);font-size:var(--text-xs);color:var(--color-ink-3);white-space:nowrap;overflow:hidden}
+.layout-next .nx-foot{display:flex;align-items:center;gap:var(--space-md);margin:0;flex:1;min-width:0;overflow:hidden;flex-direction:row}
+.layout-next .nx-foot small{color:var(--color-ink-3);font-size:var(--text-xs);overflow:hidden;text-overflow:ellipsis}
+.layout-next .nx-foot b{color:var(--color-ink);font-size:var(--text-xs)}
+.layout-next .nx-foot .side-btn{margin:0;height:24px;padding:0 9px;font-size:var(--text-xs);background:var(--color-raised);
+  border:1px solid var(--color-line);color:var(--color-ink);border-radius:6px}
+.layout-next .nx-foot .side-link{margin:0;color:var(--color-ink-3)!important;font-size:var(--text-xs)}
+.layout-next .nx-foot .side-link:hover{color:var(--color-ink)!important}
+.layout-next .nx-switch{color:var(--color-accent);font-weight:600;text-decoration:none;flex:none}
+.layout-next .nx-switch:hover{text-decoration:underline}
+
+/* ---------- narrow screens: tabs scroll, context bar wraps ---------- */
+@media (max-width:860px){
+  .layout-next .nx-top{padding:0 var(--space-sm);gap:var(--space-xs)}
+  .layout-next .nx-brand .brand-logo{width:92px}
+  .layout-next .nx-tabs .step b{display:none}
+  .layout-next .nx-tabs .step{padding:0 10px}
+  .layout-next #mode-pill,.layout-next #status-pill{display:none}
+  .layout-next .nx-context,.layout-next .page-wrap{padding-left:var(--space-sm);padding-right:var(--space-sm)}
+  .layout-next .nx-status{padding:0 var(--space-sm)}
+}
+@media (max-width:1500px) and (min-width:861px){.layout-next .nx-tabs .step:not(.oc-step) .step-ic{display:none}.layout-next .nx-tabs .step{padding:0 11px}}

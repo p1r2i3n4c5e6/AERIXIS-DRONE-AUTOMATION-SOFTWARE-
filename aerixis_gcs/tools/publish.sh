@@ -37,6 +37,9 @@ ask() {
   read -r -p "$1 [y/N] " answer; [[ "$answer" =~ ^[Yy] ]] || die "Stopped. Nothing was published."
 }
 feed() { python3 "$GCS/tools/make_feed.py" "$@"; }
+hub_git() { git -c 'credential.https://github.com.helper=' -c 'credential.https://github.com.helper=!gh auth git-credential' "$@"; }      # signs in like gh
+private_repo() { [ "$(gh api "repos/$REPO" --jq .private 2>/dev/null)" = true ]; }
+CLOSED="$REPO is private: only its owner can download from it, and no installed copy can see an update there."
 
 # Pairing tokens, PINs and keys must never reach GitHub. Names the files that look like it, in all that is not there yet: also in
 # commits that were made earlier and never sent.
@@ -84,7 +87,8 @@ publish() {
   outward gh release create "v$version" "${installers[@]}" -R "$REPO" --title "$version - $(head -1 "$work/notes")" --notes-file "$work/text" "${kind[@]}" ${TARGET:+--target "$TARGET"}
   # The list last: nobody is offered a file that is not there yet.
   outward gh release upload "$LISTS" "$work/$name" "$work/$name.sig" -R "$REPO" --clobber
-  if [ "$DRY" = 0 ]; then
+  if [ "$DRY" = 0 ] && private_repo; then echo "Not checked from outside: $CLOSED"
+  elif [ "$DRY" = 0 ]; then
     sleep 5
     curl -fsSL --retry 3 -o "$work/check.json" "$address" && curl -fsSL --retry 3 -o "$work/check.json.sig" "$address.sig" && feed check "$work/check.json"
   fi
@@ -114,7 +118,7 @@ case "${1:-}" in
     [ -d "$REPO_DIR/.git" ] || die "No repository in $REPO_DIR"
     [ "$(git -C "$REPO_DIR" rev-parse --abbrev-ref HEAD)" = main ] || die "$REPO_DIR is not on the branch main"
     git -C "$REPO_DIR" diff --cached --quiet || die "$REPO_DIR has staged changes of its own: commit them first"
-    git -C "$REPO_DIR" fetch -q origin main
+    hub_git -C "$REPO_DIR" fetch -q origin main
     [ "$(git -C "$REPO_DIR" rev-list --count HEAD..origin/main)" = 0 ] || die "GitHub is ahead of $REPO_DIR: run git pull there first"
     BUILD=0; if [ -f "$REPO_DIR/.github/workflows/$WORKFLOW" ]; then BUILD=1; fi      # after "setup"
     if [ "$DRY" = 1 ]; then              # a trial plays everything in a copy that is thrown away
@@ -132,16 +136,18 @@ case "${1:-}" in
 $PRIVATE"; fi
     if git diff --cached --quiet; then echo "Nothing changed since the last commit."; else git diff --cached --stat | tail -15; fi
     echo; git log --oneline origin/main..HEAD | sed 's/^/not on GitHub yet: /'
-    ask "Commit this and push it to $REPO, where everybody can read it?"
+    ask "Commit this and push it to $REPO$(private_repo && echo ' (private)' || echo ', where everybody can read it')?"
     if [ "$DRY" = 1 ]; then echo "would run: git commit and git push origin main"; exit 0; fi
     git diff --cached --quiet || git commit -q -m "$MESSAGE"
-    git -c 'credential.https://github.com.helper=' -c 'credential.https://github.com.helper=!gh auth git-credential' push origin main     # signs in like gh
-    echo "Pushed. GitHub builds and tests it now (about ten minutes): https://github.com/$REPO/actions" ;;
+    hub_git push origin main
+    echo "Pushed. GitHub builds and tests it now (about ten minutes): https://github.com/$REPO/actions"
+    if private_repo; then echo "Note: $CLOSED"; fi ;;
 
   stable)
     VERSION=$(tr -d '[:space:]' < "$GCS/VERSION")
     [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "VERSION must be like 1.5.0 for a stable version, not $VERSION"
     feed notes "$VERSION" --text || die "Write the part for $VERSION in CHANGELOG.md first"
+    if private_repo; then die "Stopped, nothing was published. $CLOSED"; fi
     gh release view "v$VERSION" -R "$REPO" >/dev/null 2>&1 && die "Version $VERSION is published already. Raise the number in VERSION."
     say "Did GitHub test this on a real Windows?"
     gh run list -R "$REPO" -w "$WORKFLOW" -L 3 2>/dev/null || echo "No build on GitHub yet: this version was never installed on a real Windows."
@@ -159,6 +165,7 @@ $PRIVATE"; fi
     TARGET=$(git -C "$GCS" rev-parse HEAD) publish "$2" "$3" beta "$FEED_TEST" "$COMMITS" ;;
 
   status)
+    if private_repo; then say "$CLOSED"; fi
     say "Versions people can see"; gh release list -R "$REPO" -L 12
     WORK=$(mktemp -d); trap 'rm -rf "$WORK"' EXIT
     for address in "$FEED_STABLE" "$FEED_TEST"; do

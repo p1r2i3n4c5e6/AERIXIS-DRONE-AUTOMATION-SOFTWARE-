@@ -20,7 +20,7 @@ TOKEN, PIN, KEY = '{"tok' + 'en": "abcdefgh12345678"}', 'AS2_PANEL_' + 'PIN=9876
 GH = r'''#!/bin/bash
 # releases are folders in $HUB; every call is written down
 printf '%s\n' "$*" >> "$HUB/calls"
-[ "$1" = release ] || { [ "$1" = secret ] && cat > "$HUB/secret"; exit 0; }
+[ "$1" = release ] || { [ "$1" = secret ] && cat > "$HUB/secret"; [ "$1" = api ] && { [ -e "$HUB/private" ] && echo true || echo false; }; exit 0; }
 what=$2; tag=$3; shift 3
 files=(); dir=.; pattern='*'
 while [ $# -gt 0 ]; do case "$1" in
@@ -183,6 +183,15 @@ def test_setup_then_test_versions_then_a_stable_one(world):
     assert 'published already' in world.run('stable', '--yes', ok=False)
 
 
+def test_a_private_repository_is_said_and_no_stable_version_goes_there(world):
+    """2026-12-24: the repository was made private; installed copies could never have read the list."""
+    (world.hub / 'private').touch()
+    assert 'is private' in world.run('push', 'New: a test', '--yes') and world.git('rev-list', '--count', 'origin/main') == '2', 'the source still goes there'
+    (world.gcs / 'VERSION').write_text('1.5.0\n'); installers(world.path / 'backups/releases/v1.5.0', '1.5.0')
+    assert 'nothing was published' in world.run('stable', '--yes', ok=False) and not (world.hub / 'v1.5.0').exists() and not (world.hub / 'updates').exists()
+    assert 'is private' in world.run('status')
+
+
 def test_test_numbers_go_on_after_a_stable_version():
     sys.path.insert(0, str(ROOT / 'tools'))
     import make_feed
@@ -194,5 +203,5 @@ def test_the_workflow_never_holds_the_stable_key_and_pins_what_it_runs():
     text = (ROOT / 'tools/github/aerixis-gcs.yml').read_text()
     uses = [line.split('uses:')[1].split('#')[0].strip() for line in text.splitlines() if 'uses:' in line]
     assert uses and all(len(u.split('@')[1]) == 40 for u in uses), 'a moved tag could bring in foreign code'
-    assert text.count('secrets.') == 1 and 'secrets.AERIXIS_TEST_KEY' in text and 'pull_request' not in text and 'needs: [build, windows]' in text
+    assert text.count('secrets.') == 1 and 'secrets.AERIXIS_TEST_KEY' in text and 'pull_request' not in text and 'needs: [build, ubuntu, windows]' in text
     assert json.dumps(uses)

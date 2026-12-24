@@ -1,9 +1,10 @@
 # AERIXIS Mission Control: every push to main becomes a TEST version (2026-12-24).
 # Belongs into .github/workflows/ of the repository; "aerixis_gcs/tools/publish.sh setup" puts it there. Edit it in tools/github/.
 #
-#   build     tests, then the Ubuntu package, the Windows installer and the archive; opens the Ubuntu package once
+#   build     tests, then the Ubuntu package, the Windows installer and the archive
+#   ubuntu    installs the Ubuntu package and connects a simulated drone
 #   windows   installs the Windows installer on a real Windows, connects a simulated drone, updates and removes it again
-#   publish   only when both are fine: puts the files on a release and signs the list of test versions
+#   publish   only when all are fine: puts the files on a release and signs the list of test versions
 #
 # Stable versions are never made here: tools/publish.sh stable, on the maker's computer, where the stable key is.
 name: Ground station
@@ -71,12 +72,25 @@ jobs:
           path: aerixis_gcs/dist/
           if-no-files-found: error
           retention-days: 14
+  ubuntu:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: installers
+          path: dist
       - name: Install the Ubuntu package and connect a simulated drone
-        run: |
-          sudo apt-get install -yq ./dist/*.deb
+        run: |  # only what the package strictly needs: it has to start without the video extras too
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends -o Acquire::Retries=3 ./dist/*.deb
           aerixis-gcs --server > "$RUNNER_TEMP/gcs.log" 2>&1 &
-          for _ in $(seq 1 40); do curl -fs -o /dev/null http://127.0.0.1:8765/api/state && break; sleep 0.5; done
-          python3 tests/windows_check.py --running http://127.0.0.1:8765 14551 || { cat "$RUNNER_TEMP/gcs.log"; exit 1; }
+          for _ in $(seq 1 40); do curl -fs -m 5 -o /dev/null http://127.0.0.1:8765/api/state && break; sleep 0.5; done
+          python3 aerixis_gcs/tests/windows_check.py --running http://127.0.0.1:8765 14551 || { cat "$RUNNER_TEMP/gcs.log"; exit 1; }
 
   windows:
     needs: build
@@ -107,7 +121,7 @@ jobs:
           retention-days: 14
 
   publish:
-    needs: [build, windows]
+    needs: [build, ubuntu, windows]
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 10

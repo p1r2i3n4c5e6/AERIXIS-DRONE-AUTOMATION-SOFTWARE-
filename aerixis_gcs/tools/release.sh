@@ -18,12 +18,6 @@ if [ -e "$REL" ] && [ "${1:-}" != --force ]; then
   echo "Release v$VERSION already exists in $REL. Raise VERSION, or use --force to replace it." >&2; exit 1
 fi
 echo "== Building AERIXIS Mission Control v$VERSION"
-if command -v npm >/dev/null && [ -f "$GCS/frontend/gui3/package.json" ]; then   # GUI 3: ship only its built dist/
-  echo "== GUI 3 (React + three.js)"
-  (cd "$GCS/frontend/gui3" && { [ -d node_modules ] || npm ci --no-audit --no-fund; } && npm run build)
-elif [ ! -f "$GCS/frontend/gui3/dist/index.html" ]; then
-  echo "GUI 3 is not built and npm is missing: the packages will not have /gui3/." >&2
-fi
 bash "$GCS/tools/build_deb.sh"
 bash "$GCS/tools/build_windows.sh"
 bash "$GCS/tools/build_release.sh"

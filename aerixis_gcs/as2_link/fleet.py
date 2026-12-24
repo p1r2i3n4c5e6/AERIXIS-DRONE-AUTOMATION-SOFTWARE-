@@ -88,6 +88,7 @@ class Fleet:
         self.profiles={}
         self.states={}
         self.stop=threading.Event()
+        self.polling=set()   # aircraft with a status request under way
         if self.path.exists():
             self.profiles=json.loads(self.path.read_text())
         self.pool=ThreadPoolExecutor(max_workers=8)
@@ -197,8 +198,17 @@ class Fleet:
     def _poll(self):
         while not self.stop.is_set():
             with self.lock:profiles=copy.deepcopy(list(self.profiles.values()))
-            list(self.pool.map(self._one,profiles))
+            # Each aircraft on its own (2026-12-23): waiting for all of them let one silent drone hold up the
+            # status of the others for ~5 s. On one shared radio the link's own queue still takes turns.
+            for profile in profiles:
+                key=profile['drone_id']
+                if key in self.polling:continue
+                self.polling.add(key);self.pool.submit(self._poll_one,profile)
             self.stop.wait(0.3)
+
+    def _poll_one(self,profile):
+        try:self._one(profile)
+        finally:self.polling.discard(profile['drone_id'])
 
     def snapshot(self):
         with self.lock:
@@ -211,7 +221,7 @@ class Fleet:
                 state.setdefault('connection','CONNECTING');state.pop('attempt',None);state.pop('misses',None)
                 state['fresh']=age is not None and age<self.FRESH_S and state['connection']=='CONNECTED'
                 if not state['fresh'] and state['connection']=='CONNECTED':state['connection']='STALE'
-                rows.append(dict(drone_id=key,label=p['label'],endpoint=p['endpoint'],**state))
+                rows.append(dict(drone_id=key,label=p['label'],endpoint=p['endpoint'],system_id=p.get('system_id'),**state))
             return {'drones':rows,'server_time':time.time()}
 
     def command(self,data):
@@ -222,7 +232,7 @@ class Fleet:
         action=data.get('action')
         paths={'stage':'/api/mission/stage','start':'/api/mission/start',
                'cancel':'/api/mission/cancel','reconcile':'/api/mission/reconcile',
-               'avoidance':'/api/avoidance'}
+               'avoidance':'/api/avoidance','tuning':'/api/tuning'}
         if action not in paths:raise ValueError('Unsupported fleet operation')
         body={k:v for k,v in data.items() if k not in ('action',)}
         # Identity check before a command. On the radio it is built in (each request is signed with that drone's

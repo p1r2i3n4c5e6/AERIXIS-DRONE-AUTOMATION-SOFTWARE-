@@ -98,7 +98,7 @@ def run(url, server_pid=None):
         except Exception:
             pass
     window = webview.create_window(TITLE, url, width=1440, height=900, min_size=(1000, 660),
-                                   background_color='#0f1729', text_select=True)
+                                   background_color='#0B1526', text_select=True)
     if os.name == 'nt':
         windows_identity(window)
     storage = CONFIG / 'webview'

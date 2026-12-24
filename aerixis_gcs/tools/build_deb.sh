@@ -10,9 +10,7 @@
 #            /usr/bin/aerixis-gcs, aerixis-setup, menu entries "AERIXIS Mission Control" + "AERIXIS Setup", icons
 # The first start of each user opens the setup wizard (components, desktop icon).
 set -euo pipefail
-GCS="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
-OUT="$GCS/dist"; [ "${1:-}" = --out ] && OUT=$2
-VERSION=$(cat "$GCS/VERSION")
+. "$(dirname -- "${BASH_SOURCE[0]}")/build_common.sh"
 PYMAV="${AERIXIS_PYMAVLINK:-$(python3 -c 'import os,pymavlink; print(os.path.dirname(pymavlink.__file__))')}"
 ROOT=$(mktemp -d); trap 'rm -rf "$ROOT"' EXIT
 P="$ROOT/opt/aerixis"
@@ -20,13 +18,8 @@ mkdir -p "$P/gcs" "$P/installer" "$P/lib/python/pymavlink/dialects/v20" "$P/lice
          "$ROOT/usr/share/applications" "$ROOT/usr/share/icons/hicolor/scalable/apps" \
          "$ROOT/usr/share/icons/hicolor/192x192/apps" "$ROOT/usr/share/icons/hicolor/512x512/apps" "$ROOT/usr/share/doc/aerixis-gcs"
 
-# Ground station (same exclusions as the public archive: no settings, tokens, logs, backups).
-rsync -a "$GCS/" "$P/gcs/" \
-  --exclude '/config/' --exclude '/dist/' --exclude '/flight_analysis/' --exclude '/flight_logs/' --exclude '/copilot_model/' --exclude '/mission_records/' --exclude '/legacy/' --exclude '/tools/' --exclude '/build/' --exclude '/output/' \
-  --exclude '/tmp/' --exclude '/tests/' --exclude '/installer/' --exclude '*.egg-info/' --exclude '__pycache__/' \
-  --exclude '*.before_*' --exclude '*.pyc' --exclude '*.log' --exclude '*.tgz' --exclude '.git/' --exclude '.claude/' \
-  --exclude '.pytest_cache/' --exclude 'node_modules/' --exclude '/fc_usb_profiles/' --exclude '/as2_ground_control/' \
-  --exclude '/resource/' --exclude 'setup.py' --exclude 'setup.cfg' --exclude 'package.xml'
+# Ground station (no settings, tokens, logs, backups).
+copy_program "$P/gcs"
 install -m 0644 "$GCS/installer/aerixis_setup_gui.py" "$GCS/installer/fetch_copilot.py" "$P/installer/"
 install -m 0755 "$GCS/installer/linux/build_simulator.sh" "$P/installer/"   # simulator from source (2026-11-21)
 # pymavlink: only what the GCS imports (MAVLink v2 common messages); fastcrc optional (pure-Python CRC).
@@ -34,13 +27,11 @@ install -m 0644 "$PYMAV/__init__.py" "$P/lib/python/pymavlink/"
 install -m 0644 "$PYMAV/dialects/__init__.py" "$P/lib/python/pymavlink/dialects/"
 install -m 0644 "$PYMAV/dialects/v20/__init__.py" "$PYMAV/dialects/v20/common.py" "$P/lib/python/pymavlink/dialects/v20/"
 # Application window: pywebview (+ bottle, proxy_tools, typing_extensions), Linux parts only.
-WEBVIEW_SITE="${AERIXIS_WEBVIEW_SITE:-$HOME/.cache/aerixis-build/pywebview/site}"
-[ -d "$WEBVIEW_SITE/webview" ] || { echo "pywebview missing in $WEBVIEW_SITE (see tools/build_windows.sh notes)" >&2; exit 1; }
-cp -r "$WEBVIEW_SITE/webview" "$WEBVIEW_SITE/proxy_tools" "$WEBVIEW_SITE/bottle.py" "$WEBVIEW_SITE/typing_extensions.py" "$P/lib/python/"
+DEST="$P/lib/python" unpack_window_library bottle pywebview typing_extensions
 rm -rf "$P/lib/python/webview/lib" "$P/lib/python/webview/platforms/"{winforms,edgechromium,mshtml,cocoa,android,cef}.py
 find "$P/lib/python" -name '__pycache__' -prune -exec rm -rf {} +
 # Licence notices
-cp "$GCS/../aerostack2/LICENSE" "$P/licences/AeroStack2-BSD-3-Clause.txt" 2>/dev/null || true
+licence_of_aerostack2 "$P/licences"
 for f in "$PYMAV"/../pymavlink-*.dist-info/{LICENSE,COPYING,LICENSE.txt}; do [ -f "$f" ] && cp "$f" "$P/licences/pymavlink-LGPL-3.0.txt"; done
 [ -f "$P/licences/pymavlink-LGPL-3.0.txt" ] || echo "pymavlink is licensed under the GNU LGPL v3: https://github.com/ArduPilot/pymavlink" > "$P/licences/pymavlink-LGPL-3.0.txt"
 cat > "$P/licences/README.txt" <<'EOF'
@@ -50,7 +41,6 @@ Bundled third-party parts and their licences:
   Leaflet (maps)                BSD 2-Clause            https://leafletjs.com
   pywebview (app window)        BSD 3-Clause            https://pywebview.flowrl.com
   bottle, proxy_tools           MIT / BSD               https://pypi.org
-  three.js (3D views)           MIT                     https://threejs.org
 Downloaded only when chosen in the setup wizard:
   llama.cpp (chat runtime)      MIT                     https://github.com/ggml-org/llama.cpp
   Qwen3-4B-Instruct-2507        Apache 2.0              https://huggingface.co/Qwen
@@ -97,12 +87,12 @@ cp "$GCS/installer/INSTALL.md" "$ROOT/usr/share/doc/aerixis-gcs/README.md"
 SIZE=$(du -sk "$ROOT" --exclude DEBIAN | cut -f1)
 cat > "$ROOT/DEBIAN/control" <<EOF
 Package: aerixis-gcs
-Version: $VERSION
+Version: $DEB_VERSION
 Section: science
 Priority: optional
 Architecture: all
 Depends: python3 (>= 3.10), python3-tk, python3-serial, python3-gi, gir1.2-webkit2-4.1 | gir1.2-webkit2-4.0, curl
-Recommends: chromium-browser | google-chrome-stable | microsoft-edge-stable | firefox, xdg-user-dirs, libvulkan1
+Recommends: chromium-browser | google-chrome-stable | microsoft-edge-stable | firefox, xdg-user-dirs, speech-dispatcher, libvulkan1, gstreamer1.0-tools, gstreamer1.0-plugins-good, gstreamer1.0-libav
 Suggests: qgroundcontrol
 Installed-Size: $SIZE
 Maintainer: AERIXIS <noreply@aerixis.local>
@@ -130,11 +120,7 @@ exit 0
 EOF
 chmod 0755 "$ROOT/DEBIAN/postinst" "$ROOT/DEBIAN/postrm" "$ROOT/DEBIAN/prerm"
 find "$ROOT/opt" "$ROOT/usr" -type d -exec chmod 0755 {} + ; find "$ROOT/opt" "$ROOT/usr/share" -type f -exec chmod 0644 {} + ; chmod 0755 "$ROOT"/usr/bin/* "$ROOT"/opt/aerixis/gcs/*.sh "$ROOT"/opt/aerixis/gcs/simulation/aerixis_sim/*.sh 2>/dev/null || true
-# Secrets must never be packed.
-if grep -rIlE '"token"\s*:\s*"[^"]{8,}|BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY' "$ROOT/opt" >/dev/null; then
-  echo "Refusing: files look like they contain secrets" >&2; exit 1
-fi
-mkdir -p "$OUT"
+check_no_secrets "$ROOT/opt"
 fakeroot dpkg-deb --build -Zxz "$ROOT" "$OUT/aerixis-gcs_${VERSION}_all.deb" >/dev/null
 (cd "$OUT" && sha256sum "aerixis-gcs_${VERSION}_all.deb" > "aerixis-gcs_${VERSION}_all.deb.sha256")
 echo "Built $OUT/aerixis-gcs_${VERSION}_all.deb ($(du -h "$OUT/aerixis-gcs_${VERSION}_all.deb" | cut -f1))"

@@ -8,11 +8,12 @@ host counts as a panel when its /api/state answers with the panel's own fields (
 import ipaddress
 import json
 import socket
-import subprocess
 import threading
 import time
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
+
+import osnet
 
 PORT = 8090
 CACHE_S = 15.0
@@ -22,29 +23,7 @@ _cache = {'at': 0.0, 'panels': []}
 
 def local_networks():
     """The /24 around each IPv4 address of a real interface (no loopback / docker bridges)."""
-    try:
-        out = subprocess.run(['ip', '-4', '-o', 'addr', 'show', 'up'], capture_output=True, text=True,
-                             timeout=3).stdout
-    except (OSError, subprocess.SubprocessError):
-        # No 'ip' command (Windows, 2026-11-12): the addresses of this computer's name.
-        try:
-            import socket
-            addrs = {a for a in socket.gethostbyname_ex(socket.gethostname())[2] if not a.startswith('127.')}
-        except OSError:
-            return []
-        out = '\n'.join('0: eth inet %s/24' % a for a in sorted(addrs))
-    nets = []
-    for line in out.splitlines():
-        parts = line.split()
-        if len(parts) < 4 or parts[1] == 'lo' or parts[1].startswith(('docker', 'br-', 'veth', 'virbr')):
-            continue
-        iface = ipaddress.ip_interface(parts[3])
-        if iface.ip.is_loopback or iface.ip.is_link_local:
-            continue
-        # Bounded scan: only the /24 around the address, even on a wider network.
-        net = ipaddress.ip_network('{}/24'.format(iface.ip), strict=False)
-        nets.append((net, iface.ip))
-    return nets
+    return [(net, ip) for net, ip, _ in osnet.local_networks()]
 
 
 def _port_open(ip, timeout=0.5):

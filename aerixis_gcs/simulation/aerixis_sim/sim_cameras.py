@@ -62,9 +62,10 @@ class Drone:
 
 
 class Bridge(Node):
-    """ROS side: the simulated tracker's state per drone."""
-    def __init__(self, drones):
-        super().__init__('aerixis_sim_cameras')
+    """ROS side: the simulated tracker's state per drone. One bridge per ROS domain (2026-12-06): each
+    simulated drone has its own domain (base + index, launch/sim.sh), so the window joins every one."""
+    def __init__(self, drones, context=None, suffix=''):
+        super().__init__('aerixis_sim_cameras' + suffix, context=context)
         self.det_pubs = {}
         for d in drones:
             self.create_subscription(String, f'/{d.name}/vision/frame', lambda m, d=d: self.on_frame(d, m), 10)
@@ -115,6 +116,10 @@ class ModelDetector:
         import subprocess
         env = dict(os.environ)
         env.pop('PYTHONPATH', None)          # the model needs the operator's own packages first
+        # CPU budget (2026-12-06): on a laptop without CUDA the model took 7 cores for 4 feeds and slowed
+        # Gazebo to 0.4x real time. Two threads; the drones' own detection does not use this window.
+        for key in ('OMP_NUM_THREADS', 'MKL_NUM_THREADS', 'OPENBLAS_NUM_THREADS', 'TORCH_NUM_THREADS'):
+            env.setdefault(key, os.environ.get('SIM_DETECTOR_THREADS', '2'))
         self.proc = subprocess.Popen(['/usr/bin/python3', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'detector_worker.py'), path],
                                      stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env)
         self.hz, self.publish = hz, publish
@@ -234,7 +239,8 @@ def main():
     parser.add_argument('--snapshot', default='', help='write one grid image to this file and exit (tests)')
     parser.add_argument('--detector', default=os.environ.get('AERIXIS_SIM_DETECTOR', DEFAULT_MODEL),
                         help="the operator's person model (.pt / .onnx for Ultralytics); 'off' = none")
-    parser.add_argument('--detect-hz', type=float, default=5.0, help='model runs per drone per second')
+    parser.add_argument('--detect-hz', type=float, default=float(os.environ.get('SIM_DETECT_HZ', '2.0')),
+                        help='model runs per drone per second (2 with 4 drones keeps Gazebo at real time on a laptop)')
     args = parser.parse_args()
     global DETECTOR
 
@@ -263,15 +269,35 @@ def main():
         pubs[d.name] = (gz.advertise(f'/model/{d.model}/command/gimbal_yaw', Double),
                         gz.advertise(f'/model/{d.model}/command/gimbal_pitch', Double))
 
-    rclpy.init()
+    # One ROS context per drone domain (SIM_DOMAIN_PER_DRONE=0: the old single shared domain).
+    base = int(os.environ.get('ROS_DOMAIN_ID', '0') or 0)
+    per_drone = os.environ.get('SIM_DOMAIN_PER_DRONE', '1') == '1'
+    groups = {}
+    for d in drones:
+        groups.setdefault(base + d.index if per_drone else base, []).append(d)
+    bridges = {}
+    contexts = []
+    for domain, members in sorted(groups.items()):
+        ctx = rclpy.Context()
+        rclpy.init(context=ctx, domain_id=domain)
+        contexts.append(ctx)
+        node = Bridge(members, context=ctx, suffix='' if len(groups) == 1 else '_%d' % domain)
+        executor = SingleThreadedExecutor(context=ctx)
+        executor.add_node(node)
+        threading.Thread(target=executor.spin, daemon=True).start()
+        for d in members:
+            bridges[d.name] = node
     # Stopped by the launcher / GCS (INT or TERM): leave quietly. Set after rclpy.init(), which
     # installs its own SIGINT handler.
     for sig in (signal.SIGINT, signal.SIGTERM):
         signal.signal(sig, lambda *_: os._exit(0))
-    bridge = Bridge(drones)
-    executor = SingleThreadedExecutor()
-    executor.add_node(bridge)
-    threading.Thread(target=executor.spin, daemon=True).start()
+
+    class AnyBridge:
+        """Detections go out on the drone's own domain."""
+        @staticmethod
+        def publish_detections(drone, value):
+            bridges[drone.name].publish_detections(drone, value)
+    bridge = AnyBridge()
     if args.detector and args.detector != 'off' and os.path.exists(args.detector):
         DETECTOR = ModelDetector(args.detector, args.detect_hz, bridge.publish_detections)
         DETECTOR.start(drones)
@@ -280,7 +306,7 @@ def main():
 
     def sync_gimbals():
         msg = Double()
-        while rclpy.ok():
+        while contexts[0].ok():
             for d in drones:
                 with d.lock:
                     gimbal = d.gimbal

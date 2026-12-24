@@ -59,7 +59,7 @@ def local_area_kml(latitude,longitude,radius_m=LOCAL_DEFAULT_RADIUS_M):
 def plan_mission(request):
     # Trees are owned by this package (trees.py) so the planner depends on
     # nothing from the runtime, keeping the package graph acyclic.
-    from .trees import mission, vision_mission, delivery_mission, search_sweep, VISION_DEFAULTS, VISION_MODES, END_ACTIONS, xml, DELIVERY_LAYER_M
+    from .trees import mission, vision_mission, delivery_mission, search_sweep, VISION_DEFAULTS, VISION_MODES, END_ACTIONS, xml, DELIVERY_LAYER_M, encode_lanes
     from .features import custom_mission, feature_spec
     document=request.get('kml')
     local=request.get('local_area')
@@ -104,7 +104,8 @@ def plan_mission(request):
     watching=mode=='human_orbit' or bool(spec and spec['type']=='watch') or station_track
     dropping=mode=='human_geotag_drop_resume' or bool(spec and spec['drop'])
     speed=float(request.get('speed_mps',.5));altitude=float(request.get('altitude_m',0))
-    if not math.isfinite(speed) or not 0<speed<=2:raise ValueError('Managed flight speed must be in (0, 2] m/s')
+    from .trees import MAX_SURVEY_SPEED_MPS
+    if not math.isfinite(speed) or not 0<speed<=MAX_SURVEY_SPEED_MPS:raise ValueError('Survey speed must be in (0, %g] m/s'%MAX_SURVEY_SPEED_MPS)
     if not math.isfinite(altitude) or not 1<=altitude<=50:raise ValueError('Explicit common-frame altitude 1..50 m required')
     parsed=kml.parse_kml(document);areas=parsed.areas
     if request.get('area'):areas=[a for a in areas if a.name==request['area']]
@@ -128,15 +129,35 @@ def plan_mission(request):
             raise ValueError('Delivery drones need a coverage mission whose search drones geotag')
         if any(i in own_specs for i in delivery_ids):raise ValueError('A delivery drone takes no per-aircraft features')
     # Area split (2026-11-02): strips (bands of lanes, default) or squares (a near-square grid,
-    # e.g. 2 x 2 for 4 drones). The GCS sends split_grid 1 for squares.
-    split='grid' if request.get('split')=='grid' or float(request.get('split_grid') or 0)>=1 else 'strips'
+    # e.g. 2 x 2 for 4 drones). The GCS sends split_grid 1 for squares, 2 for "best" (2026-12-05: the
+    # planner plans both, equal area per drone, and keeps the one whose slowest drone finishes first).
+    split_grid=float(request.get('split_grid') or 0)
+    split=(request.get('split') if request.get('split') in ('strips','grid','auto') else
+           'auto' if split_grid>=2 else 'grid' if split_grid>=1 else 'strips')
     spacing=float(request.get('spacing_m',10))
     if local:
         # No lanes are flown without a KML (each drone holds a station): two wide lanes per drone,
         # only so the area is shared out and each station sits in the middle of its share.
         spacing=max(spacing,2*float(local.get('radius_m') or LOCAL_DEFAULT_RADIUS_M)/(2*len(searchers)))
+    # Lane direction (2026-12-12, mission 43 zig-zag): lane_align 0 = along the area's long side (auto),
+    # 1 = the operator's heading_deg. Requests without lane_align keep an explicit heading_deg; with
+    # neither, auto.
+    align=request.get('lane_align')
+    manual=float(align)>=1 if isinstance(align,(int,float)) and not isinstance(align,bool) else 'heading_deg' in request
+    heading=float(request.get('heading_deg',0)) if manual else coverage.long_side_heading(region)
+    # Start near each drone (2026-12-12): the GCS sends each aircraft's GPS position as 'home'.
+    starts={}
+    for entry in searchers:
+        home=entry.get('home') if isinstance(entry,dict) else None
+        if isinstance(home,dict):
+            try:
+                lat,lon=float(home.get('latitude')),float(home.get('longitude'))
+            except (TypeError,ValueError):
+                continue
+            if math.isfinite(lat) and math.isfinite(lon) and -90<=lat<=90 and -180<=lon<=180 and (lat or lon):
+                starts[entry['drone_id']]=parsed.projection.to_enu(lat,lon)
     plan=coverage.partition_region(region,searchers,spacing,
-        float(request.get('heading_deg',0)),speed,float(request.get('corridor_m',coverage.DEFAULT_CORRIDOR_M)),split=split)
+        heading,speed,float(request.get('corridor_m',coverage.DEFAULT_CORRIDOR_M)),split=split,starts=starts)
     region_data=dict(shell=region.shell,holes=region.holes,exclusions=region.exclusions,name=region.name)
     origin=dict(latitude=parsed.projection.latitude,longitude=parsed.projection.longitude,
                 altitude=0.,altitude_verified=False)
@@ -181,6 +202,10 @@ def plan_mission(request):
             'capabilities':{'coverage':False,'detection':False,'payload':True},
             'plan_sha256':built['manifest']['plan_sha256']}
         built['bundles'].append(body)
+    # Phase 3 (2026-12-04): every search drone's lanes, in every plan of the fleet, so a drone that is done
+    # may fly a slower drone's remaining lanes (approved legs only; route_node checks them).
+    fleet_lanes={b['drone_id']:[[float(v) for v in w['pose']] for w in b['coverage']['waypoints']]
+                 for b in built['bundles'] if b['coverage']['waypoints']} if len(fleet)>1 and not watching else {}
     for item in built['bundles']:
         if watching:
             # Mission 2 does not survey: each aircraft holds one station in its share of the
@@ -227,14 +252,22 @@ def plan_mission(request):
                 sweep=search_sweep(altitude,float(request.get('spacing_m',10)),speed,hfov,vfov)
                 options.update(sweep_deg=sweep['sweep_deg'],sweep_period_s=sweep['period_s'])
                 cameras[item['drone_id']]=dict(sweep,hfov_deg=hfov,vfov_deg=vfov)
+                if sweep['covered'] and not sweep['fast_enough']:
+                    reasons.append('%s: %.1f m/s is too fast for the camera to sweep lanes %.0f m apart at %.0f m (people beside the lane would be missed); fly at most %.1f m/s, use narrower lanes or fly higher'%(
+                        item['drone_id'],speed,float(request.get('spacing_m',10)),altitude,sweep['max_speed_mps']))
                 if not sweep['covered']:
                     reasons.append('%s: lane spacing %.0f m is too wide for its camera at %.0f m (sees %.0f m across even when sweeping); use narrower lanes or fly higher'%(
                         item['drone_id'],float(request.get('spacing_m',10)),altitude,sweep['swath_m']))
             common=dict(segment_ids=segments,speed=speed,fleet_size=len(fleet),area=search_area(region.shell),
-                stations=watch_lists.get(item['drone_id']),**options)
+                stations=watch_lists.get(item['drone_id']),help_lanes=encode_lanes(fleet_lanes) if len(fleet_lanes)>1 else None,**options)
             if spec:tree=custom_mission(own_specs.get(item['drone_id'],spec),points,request.get('swarm_id') or identity,
                 station=station_track,**common)
-            else:tree=vision_mission(mode,points,request.get('swarm_id') or identity,emergency=emergency,**common)
+            else:
+                # Per-drone payload (2026-12-06, user): in a "Geotag + drop" plan a drone marked payload=False
+                # searches, geotags and helps like Mission 3 but has no drop / delivery steps.
+                entry=next((e for e in request.get('fleet') or [] if isinstance(e,dict) and e.get('drone_id')==item['drone_id']),{})
+                own_mode='human_geotag_resume' if mode=='human_geotag_drop_resume' and entry.get('payload') is False else mode
+                tree=vision_mission(own_mode,points,request.get('swarm_id') or identity,emergency=emergency,**common)
         else:
             tree=mission(MODES[mode],points,request.get('swarm_id') or identity,
                 request.get('target_id') or 'delivery-zone-1',segment_ids=segments,speed=speed,
@@ -250,9 +283,13 @@ def plan_mission(request):
         if drop_mode not in ('beside','overhead'):raise ValueError('Unknown drop geometry')
         if drop_mode=='overhead' and not authorized:
             raise ValueError('Direct-over-person delivery needs explicit mission opt-in')
+        # Cooperative phase 2: a search drone whose tree also delivers to other drones' geotags
+        # (DropAtTarget after its lanes) targets geotags, like a mission 7 delivery drone.
+        target='geotag' if authorized and '<DropAtTarget' in xmls[item['drone_id']] else request.get('target_id') or 'delivery-zone-1'
+        if len(fleet_lanes)>1 and '<HelpRemainingLanes' in xmls[item['drone_id']]:item['fleet_lanes']=fleet_lanes
         item.update(region=region_data,origin=origin,xml_sha256=hashlib.sha256(xmls[item['drone_id']].encode()).hexdigest(),
             delivery_policy=dict(drop_mode=drop_mode,overhead_authorized=authorized,
-                planned_waypoint=mode=='waypoint_delivery',target_id=request.get('target_id') or 'delivery-zone-1'))
+                planned_waypoint=mode=='waypoint_delivery',target_id=target))
         item['bundle_sha256']=bundle.body_checksum({k:v for k,v in item.items() if k!='bundle_sha256'})
     if not use_routes and not coverage.separation_ok(plan['assignments'],plan['corridor_m']):
         reasons.append('Assigned paths do not meet the requested geometric separation')

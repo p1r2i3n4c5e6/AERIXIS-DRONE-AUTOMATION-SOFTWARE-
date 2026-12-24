@@ -1,0 +1,27 @@
+/* Fonts served by the GCS itself (2026-12-24): the pages look the same without internet, and no other server is asked.
+   Host Grotesk for text, Atkinson Hyperlegible Mono for figures (both SIL Open Font License, see ../fonts). The names
+   the older styles ask for point to the same files. */
+@font-face{font-family:"Host Grotesk";font-weight:400;font-display:swap;src:url(../fonts/host-grotesk-400.woff2) format("woff2")}
+@font-face{font-family:"Host Grotesk";font-weight:500;font-display:swap;src:url(../fonts/host-grotesk-500.woff2) format("woff2")}
+@font-face{font-family:"Host Grotesk";font-weight:600;font-display:swap;src:url(../fonts/host-grotesk-600.woff2) format("woff2")}
+@font-face{font-family:"Host Grotesk";font-weight:700;font-display:swap;src:url(../fonts/host-grotesk-700.woff2) format("woff2")}
+@font-face{font-family:"IBM Plex Sans";font-weight:400;font-display:swap;src:url(../fonts/host-grotesk-400.woff2) format("woff2")}
+@font-face{font-family:"IBM Plex Sans";font-weight:500;font-display:swap;src:url(../fonts/host-grotesk-500.woff2) format("woff2")}
+@font-face{font-family:"IBM Plex Sans";font-weight:600;font-display:swap;src:url(../fonts/host-grotesk-600.woff2) format("woff2")}
+@font-face{font-family:"IBM Plex Sans";font-weight:700;font-display:swap;src:url(../fonts/host-grotesk-700.woff2) format("woff2")}
+@font-face{font-family:"Inter";font-weight:400;font-display:swap;src:url(../fonts/host-grotesk-400.woff2) format("woff2")}
+@font-face{font-family:"Inter";font-weight:500;font-display:swap;src:url(../fonts/host-grotesk-500.woff2) format("woff2")}
+@font-face{font-family:"Inter";font-weight:600;font-display:swap;src:url(../fonts/host-grotesk-600.woff2) format("woff2")}
+@font-face{font-family:"Inter";font-weight:700;font-display:swap;src:url(../fonts/host-grotesk-700.woff2) format("woff2")}
+@font-face{font-family:"Atkinson Hyperlegible Mono";font-weight:400;font-display:swap;src:url(../fonts/atkinson-mono-400.woff2) format("woff2")}
+@font-face{font-family:"Atkinson Hyperlegible Mono";font-weight:500;font-display:swap;src:url(../fonts/atkinson-mono-500.woff2) format("woff2")}
+@font-face{font-family:"Atkinson Hyperlegible Mono";font-weight:600;font-display:swap;src:url(../fonts/atkinson-mono-600.woff2) format("woff2")}
+@font-face{font-family:"Atkinson Hyperlegible Mono";font-weight:700;font-display:swap;src:url(../fonts/atkinson-mono-700.woff2) format("woff2")}
+@font-face{font-family:"IBM Plex Mono";font-weight:400;font-display:swap;src:url(../fonts/atkinson-mono-400.woff2) format("woff2")}
+@font-face{font-family:"IBM Plex Mono";font-weight:500;font-display:swap;src:url(../fonts/atkinson-mono-500.woff2) format("woff2")}
+@font-face{font-family:"IBM Plex Mono";font-weight:600;font-display:swap;src:url(../fonts/atkinson-mono-600.woff2) format("woff2")}
+@font-face{font-family:"IBM Plex Mono";font-weight:700;font-display:swap;src:url(../fonts/atkinson-mono-700.woff2) format("woff2")}
+@font-face{font-family:"JetBrains Mono";font-weight:400;font-display:swap;src:url(../fonts/atkinson-mono-400.woff2) format("woff2")}
+@font-face{font-family:"JetBrains Mono";font-weight:500;font-display:swap;src:url(../fonts/atkinson-mono-500.woff2) format("woff2")}
+@font-face{font-family:"JetBrains Mono";font-weight:600;font-display:swap;src:url(../fonts/atkinson-mono-600.woff2) format("woff2")}
+@font-face{font-family:"JetBrains Mono";font-weight:700;font-display:swap;src:url(../fonts/atkinson-mono-700.woff2) format("woff2")}

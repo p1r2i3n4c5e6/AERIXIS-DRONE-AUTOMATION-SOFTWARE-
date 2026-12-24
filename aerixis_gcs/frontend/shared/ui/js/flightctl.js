@@ -5,6 +5,7 @@
 // with AERIXIS core down); DISARM goes to PX4 through AERIXIS core and PX4 refuses it in flight.
 // The safety switch lives in the GCS server, so SAFE blocks mission Start from every window.
 import { h, icon, api, store, toast, fill, linksOf, rescueOf, isFresh, notes } from './core.js';
+import { openKillSwitch } from './killswitch.js';
 
 // Flight mode panel (2026-10-25): PX4's mode per aircraft, set from the GCS.
 // Offboard -> AERIXIS core (it streams PX4's setpoints); Position / Altitude hold -> PX4 directly
@@ -47,7 +48,10 @@ export function mountFlightControls(parent) {
   root = h('div', { class: 'fc-group' },
     h('div', { class: 'side-div', role: 'separator', 'aria-label': 'Flight controls' }),
     h('div', { class: 'fc-grid' }, aiBtn, modeBtn, action('RTL', 'fc-half'), action('LAND', 'fc-half'), safetyBtn,
-      armBtn(true), armBtn(false), action('DISARM', 'fc-wide')));
+      armBtn(true), armBtn(false), action('DISARM', 'fc-wide'),
+      // KILL SWITCH (2026-12-06): always here — in the menu, and in the Operations Controls card in full window.
+      h('button', { class: 'fc-btn fc-kill fc-wide', title: 'KILL SWITCH: stop the motors of the drones you choose, instantly, also in the air (asks twice)',
+        onclick: () => openKillSwitch() }, h('span', { class: 'fc-ic' }, '☠'), h('span', { class: 'fc-text' }, 'KILL SWITCH'))));
   parent.append(root);
   update(store);
 }
@@ -65,6 +69,7 @@ export function update(s) {
   if (modeDialog) modeDialog.refresh();
   const ai = aiState(s);
   aiBtn.classList.toggle('is-on', ai.state === 'on'); aiBtn.classList.toggle('is-mixed', ai.state === 'mixed');
+  if (ai.state === 'off') aiBtn.dataset.needs = 'ai'; else delete aiBtn.dataset.needs;      // switched on: always reachable
   aiBtn.title = ai.state === 'on' ? 'AI avoidance ON on every drone. Click to choose the drones.'
     : ai.state === 'mixed' ? `AI avoidance on ${ai.on} of ${ai.total} drones. Click to choose the drones.`
     : 'AI avoidance off: usual straight legs and stop rules. Click to choose the drones (default: payload drones).';

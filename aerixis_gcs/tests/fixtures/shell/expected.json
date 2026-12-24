@@ -1,0 +1,266 @@
+{
+ "bad_S0_invalid_xml.xml": {
+  "ok": false,
+  "rules": [
+   "S0"
+  ]
+ },
+ "bad_S1_no_shell.xml": {
+  "ok": false,
+  "rules": [
+   "S1"
+  ]
+ },
+ "bad_S1_recovery_removed.xml": {
+  "ok": false,
+  "rules": [
+   "S1"
+  ]
+ },
+ "bad_S1_two_shells.xml": {
+  "ok": false,
+  "rules": [
+   "S1"
+  ]
+ },
+ "bad_S2_recovery_changed.xml": {
+  "ok": false,
+  "rules": [
+   "S2"
+  ]
+ },
+ "bad_S3_gate_flag_wrong.xml": {
+  "ok": false,
+  "rules": [
+   "S3"
+  ]
+ },
+ "bad_S3_no_gate.xml": {
+  "ok": false,
+  "rules": [
+   "S3"
+  ]
+ },
+ "bad_S4_arm_before_offboard.xml": {
+  "ok": false,
+  "rules": [
+   "S4"
+  ]
+ },
+ "bad_S4_no_land.xml": {
+  "ok": false,
+  "rules": [
+   "S4"
+  ]
+ },
+ "bad_S5_motion_before_gate.xml": {
+  "ok": false,
+  "rules": [
+   "S5"
+  ]
+ },
+ "bad_S5_motion_preflight.xml": {
+  "ok": false,
+  "rules": [
+   "S5"
+  ]
+ },
+ "bad_S5_unknown_action_outside.xml": {
+  "ok": false,
+  "rules": [
+   "S5"
+  ]
+ },
+ "bad_S6_disarm_in_body.xml": {
+  "ok": false,
+  "rules": [
+   "S6"
+  ]
+ },
+ "bad_S6_land_in_body.xml": {
+  "ok": false,
+  "rules": [
+   "S6"
+  ]
+ },
+ "bad_S6_takeoff_in_body.xml": {
+  "ok": false,
+  "rules": [
+   "S6"
+  ]
+ },
+ "bad_S7_raw_goto.xml": {
+  "ok": false,
+  "rules": [
+   "S7"
+  ]
+ },
+ "bad_S8_subtree.xml": {
+  "ok": false,
+  "rules": [
+   "S8"
+  ]
+ },
+ "bad_S9_parallel_motion.xml": {
+  "ok": false,
+  "rules": [
+   "S9"
+  ]
+ },
+ "good_bench_always_success.xml": {
+  "ok": true,
+  "rules": []
+ },
+ "good_bench_sleep.xml": {
+  "ok": true,
+  "rules": []
+ },
+ "good_custom_geotag_drop.xml": {
+  "ok": true,
+  "rules": []
+ },
+ "good_custom_orbit_watch.xml": {
+  "ok": true,
+  "rules": []
+ },
+ "good_custom_track_local.xml": {
+  "ok": true,
+  "rules": []
+ },
+ "good_delivery_land.xml": {
+  "ok": true,
+  "rules": []
+ },
+ "good_delivery_rtl.xml": {
+  "ok": true,
+  "rules": []
+ },
+ "good_handbuilt_cooperative.xml": {
+  "ok": true,
+  "rules": []
+ },
+ "good_human_geotag_drop_resume_land_fleet1.xml": {
+  "ok": true,
+  "rules": []
+ },
+ "good_human_geotag_drop_resume_land_fleet2.xml": {
+  "ok": true,
+  "rules": []
+ },
+ "good_human_geotag_drop_resume_rtl_fleet1.xml": {
+  "ok": true,
+  "rules": []
+ },
+ "good_human_geotag_drop_resume_rtl_fleet2.xml": {
+  "ok": true,
+  "rules": []
+ },
+ "good_human_geotag_resume_land_fleet1.xml": {
+  "ok": true,
+  "rules": []
+ },
+ "good_human_geotag_resume_land_fleet2.xml": {
+  "ok": true,
+  "rules": []
+ },
+ "good_human_geotag_resume_rtl_fleet1.xml": {
+  "ok": true,
+  "rules": []
+ },
+ "good_human_geotag_resume_rtl_fleet2.xml": {
+  "ok": true,
+  "rules": []
+ },
+ "good_human_orbit_land_fleet1.xml": {
+  "ok": true,
+  "rules": []
+ },
+ "good_human_orbit_land_fleet2.xml": {
+  "ok": true,
+  "rules": []
+ },
+ "good_human_orbit_rtl_fleet1.xml": {
+  "ok": true,
+  "rules": []
+ },
+ "good_human_orbit_rtl_fleet2.xml": {
+  "ok": true,
+  "rules": []
+ },
+ "good_human_track_rtl_land_fleet1.xml": {
+  "ok": true,
+  "rules": []
+ },
+ "good_human_track_rtl_land_fleet2.xml": {
+  "ok": true,
+  "rules": []
+ },
+ "good_human_track_rtl_rtl_fleet1.xml": {
+  "ok": true,
+  "rules": []
+ },
+ "good_human_track_rtl_rtl_fleet2.xml": {
+  "ok": true,
+  "rules": []
+ },
+ "good_legacy_rescue_delivery.xml": {
+  "ok": true,
+  "rules": []
+ },
+ "good_legacy_search_geotag.xml": {
+  "ok": true,
+  "rules": []
+ },
+ "good_legacy_surveillance.xml": {
+  "ok": true,
+  "rules": []
+ },
+ "good_legacy_swarm_delivery.xml": {
+  "ok": true,
+  "rules": []
+ },
+ "good_legacy_swarm_search.xml": {
+  "ok": true,
+  "rules": []
+ },
+ "good_legacy_waypoint_delivery.xml": {
+  "ok": true,
+  "rules": []
+ },
+ "good_legacy_waypoints.xml": {
+  "ok": true,
+  "rules": []
+ },
+ "good_mission7_delivery.xml": {
+  "ok": true,
+  "rules": []
+ },
+ "good_mission7_search.xml": {
+  "ok": true,
+  "rules": []
+ },
+ "good_mission8_drop.xml": {
+  "ok": true,
+  "rules": []
+ },
+ "good_mission8_no_payload.xml": {
+  "ok": true,
+  "rules": []
+ },
+ "good_swarm_coverage_land_fleet1.xml": {
+  "ok": true,
+  "rules": []
+ },
+ "good_swarm_coverage_land_fleet2.xml": {
+  "ok": true,
+  "rules": []
+ },
+ "good_swarm_coverage_rtl_fleet1.xml": {
+  "ok": true,
+  "rules": []
+ },
+ "good_swarm_coverage_rtl_fleet2.xml": {
+  "ok": true,
+  "rules": []
+ }
+}

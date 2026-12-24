@@ -25,14 +25,19 @@ def encode(value,key,now,ttl=60):
     return frames
 
 class Receiver:
-    def __init__(self,key,clock):
+    def __init__(self,key,clock,behind=0):
+        """behind: seconds the SENDER's clock may lag ours (0 = strict). 2026-12-10: the GCS reply receiver allows a
+        drone clock that is behind (Pi without time source after a power cycle, 145 s behind: every reply looked
+        expired and the GCS showed 'mission manager ERROR' with 100 % telemetry). Replies stay signed (HMAC) and
+        are accepted only for the GCS's own fresh request id, so an old reply cannot be replayed."""
         if len(key)<32:raise ValueError('Radio authentication key too short')
-        self.key=key;self.clock=clock;self.pending={};self.completed={}
+        self.key=key;self.clock=clock;self.behind=max(0,int(behind));self.pending={};self.completed={}
     def accept(self,packet):
-        now=self.clock();self.pending={k:v for k,v in self.pending.items() if v['expires']>=now};self.completed={k:v for k,v in self.completed.items() if v>=now}
+        now=self.clock();oldest=now-self.behind
+        self.pending={k:v for k,v in self.pending.items() if v['expires']>=oldest};self.completed={k:v for k,v in self.completed.items() if v>=oldest}
         if len(packet)<HEADER.size+16:return None
         magic,identity,index,count,expires,length=HEADER.unpack(packet[:HEADER.size])
-        if magic!=b'A2R1' or not 1<=count<=MAX_PARTS or index>=count or not 0<length<=CHUNK or not now<=expires<=now+301:return None
+        if magic!=b'A2R1' or not 1<=count<=MAX_PARTS or index>=count or not 0<length<=CHUNK or not oldest<=expires<=now+301:return None
         size=HEADER.size+length
         if len(packet)<size+16 or not hmac.compare_digest(packet[size:size+16],hmac.new(self.key,packet[:size],hashlib.sha256).digest()[:16]):return None
         if identity in self.completed:return None

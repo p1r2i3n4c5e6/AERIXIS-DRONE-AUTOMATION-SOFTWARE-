@@ -8,8 +8,16 @@ export const features = {
   data: null,                       // last /api/features reply
   listeners: new Set(),
   on(fn) { this.listeners.add(fn); if (this.data) fn(this.data); },
-  active(name) { return !this.data || !!this.data.components?.[name]?.active; },   // unknown yet = keep showing
-  get simulation() { return !this.data || !!this.data.simulation; },
+  off: new Set(),                   // functions the chosen hardware does not have (Settings -> Hardware, session.js)
+  has(fn) { return !this.off.has(fn); },
+  setOff(list) {
+    const next = new Set(list || []);
+    if ([...next].sort().join() === [...this.off].sort().join()) return;
+    this.off = next;
+    this.listeners.forEach(fn => { try { fn(this.data); } catch (e) { console.error('features', e); } });
+  },
+  active(name) { return (name === 'copilot' ? this.has('assistant') : this.has('simulation')) && (!this.data || !!this.data.components?.[name]?.active); },   // unknown yet = keep showing
+  get simulation() { return this.has('simulation') && (!this.data || !!this.data.simulation); },
   set(data) {
     const before = JSON.stringify(this.data);
     this.data = data;
@@ -28,18 +36,11 @@ export function startFeatures() {
 
 const ICONS = { copilot: 'ai', sim_light: 'sim', sim_3d: 'grid' };
 
-/** Settings -> Components: what is installed, switch installed parts on or off. */
-export function openComponents() {
+/** Settings -> Components: what is installed, switch installed parts on or off. Returns the list element. */
+export function componentsList() {
   const list = h('div', { class: 'cmp-list' });
-  const dialog = h('dialog', { class: 'glass-dialog cmp-dialog' },
-    h('div', { class: 'card-head' }, h('div', { class: 'card-icon', html: icon('grid') }), h('h3', {}, 'Software components')),
-    h('p', { class: 'muted' }, 'The ground station is always installed. Switch the optional parts on or off here; a part that is not installed is added with the installer.'),
-    list,
-    h('div', { class: 'row end', style: { marginTop: '16px' } }, h('button', { class: 'btn primary', onclick: () => close() }, 'Done')));
-  const close = () => { dialog.close(); dialog.remove(); };
-  dialog.addEventListener('cancel', close);
   const draw = data => fill(list, Object.entries(data.components || {}).map(([name, c]) => {
-    const toggle = h('input', { type: 'checkbox', checked: c.enabled, disabled: !c.installed, onchange: async e => {
+    const toggle = h('input', { type: 'checkbox', checked: c.enabled, disabled: !c.installed, 'aria-label': c.label, onchange: async e => {
       e.target.disabled = true;
       try {
         const r = await api('/api/components', { name, enabled: e.target.checked });
@@ -57,5 +58,17 @@ export function openComponents() {
     `AERIXIS Mission Control ${data.version} · settings in ${data.config_dir}`)] : []));
   draw(features.data || { components: {} });
   refreshFeatures().then(() => features.data && draw(features.data));
+  return list;
+}
+
+/** The same list in a dialog (Appearance panel -> Components). */
+export function openComponents() {
+  const dialog = h('dialog', { class: 'glass-dialog cmp-dialog' },
+    h('div', { class: 'card-head' }, h('div', { class: 'card-icon', html: icon('grid') }), h('h3', {}, 'Software components')),
+    h('p', { class: 'muted' }, 'The ground station is always installed. Switch the optional parts on or off here; a part that is not installed is added with the installer.'),
+    componentsList(),
+    h('div', { class: 'row end', style: { marginTop: '16px' } }, h('button', { class: 'btn primary', onclick: () => close() }, 'Done')));
+  const close = () => { dialog.close(); dialog.remove(); };
+  dialog.addEventListener('cancel', close);
   document.body.append(dialog); dialog.showModal();
 }

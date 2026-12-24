@@ -77,6 +77,29 @@ const P = {
   menu: '<path d="M4 6h16M4 12h16M4 18h16"/>',
   pen: '<path d="M4 20l4.5-1L19 8.5 15.5 5 5 15.5 4 20z"/><path d="M13.5 7l3.5 3.5"/>',
   undo: '<path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>',
+  router: '<rect x="3" y="13" width="18" height="7" rx="1.5"/><path d="M7 16.5h.01M10.5 16.5h.01M17 13V9.5"/><path d="M14 7.5a4.5 4.5 0 0 1 6 0M12 5a8 8 0 0 1 10 0"/>',
+  controller: '<rect x="2.5" y="8" width="19" height="10.5" rx="2.5"/><path d="M8 8V4.5M16 8V4.5"/><rect x="8.5" y="10.8" width="7" height="5" rx=".8"/><circle cx="5.5" cy="13.2" r=".9"/><circle cx="18.5" cy="13.2" r=".9"/>',
+  antenna: '<path d="M12 21v-9"/><circle cx="12" cy="9.5" r="2"/><path d="M8 13.5a5.6 5.6 0 0 1 0-8M16 5.5a5.6 5.6 0 0 1 0 8M5.2 16a9.6 9.6 0 0 1 0-13M18.8 3a9.6 9.6 0 0 1 0 13"/>',
+  phone: '<rect x="7" y="2.5" width="10" height="19" rx="2"/><path d="M11 18.5h2"/>',
+  wifi: '<path d="M2.5 9.2a14 14 0 0 1 19 0M5.6 12.8a9.4 9.4 0 0 1 12.8 0M8.7 16.3a4.8 4.8 0 0 1 6.6 0"/><path d="M12 19.6h.01"/>',
+  cable: '<path d="M7 3v4M11 3v4M4.5 7h9v3.5a4.5 4.5 0 0 1-9 0z"/><path d="M9 15v1.5a4 4 0 0 0 8 0V13a3 3 0 0 1 3-3h1"/>',
+  user: '<circle cx="12" cy="8" r="3.5"/><path d="M5 20a7 7 0 0 1 14 0"/>',
+  users: '<circle cx="9" cy="8.5" r="3"/><path d="M3 19.5a6 6 0 0 1 12 0"/><path d="M15.5 5.8a3 3 0 0 1 0 5.4M17.6 14.2a6 6 0 0 1 3.4 5.3"/>',
+  key: '<circle cx="8" cy="15.5" r="4"/><path d="m11 12.5 8.5-8.5M16 7.5l2.5 2.5M13.5 10l1.8 1.8"/>',
+  out: '<path d="M13 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h7"/><path d="M10 12h11M17.5 8.5 21 12l-3.5 3.5"/>',
+  settings: '<path d="M4 7h9M18 7h2M4 17h2M11 17h9"/><circle cx="15.5" cy="7" r="2.3"/><circle cx="8.5" cy="17" r="2.3"/>',
+  help: '<circle cx="12" cy="12" r="9"/><path d="M9.4 9.4a2.6 2.6 0 0 1 5.1.7c0 1.9-2.5 2.2-2.5 3.8M12 17h.01"/>',
+  update: '<path d="M12 3.5v10M7.8 9.6 12 13.8l4.2-4.2"/><path d="M4 14.5V18a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3.5"/>',
+  search: '<circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/>',
+  chevron: '<path d="m9 5 7 7-7 7"/>',
+  eye: '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/>',
+  copy: '<rect x="8.5" y="8.5" width="11.5" height="11.5" rx="2"/><path d="M15.5 8.5V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v7.5a2 2 0 0 0 2 2h2.5"/>',
+  external: '<path d="M14 4h6v6M20 4l-9 9"/><path d="M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/>',
+  speaker: '<path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path d="M15.5 9a4.2 4.2 0 0 1 0 6M18 6.5a7.8 7.8 0 0 1 0 11"/>',
+  star: '<path d="m12 3.5 2.6 5.4 5.9.8-4.3 4.1 1 5.9-5.2-2.8-5.2 2.8 1-5.9-4.3-4.1 5.9-.8z"/>',
+  wrench: '<path d="M15 5a4.5 4.5 0 0 0-5.8 5.8L3.5 16.5a2.1 2.1 0 0 0 3 3l5.8-5.7A4.5 4.5 0 0 0 18 8l-2.7 2.7-2.3-.7-.7-2.3z"/>',
+  trash: '<path d="M4 7h16M9 7V4.5h6V7M6.5 7l1 13h9l1-13M10 11v5.5M14 11v5.5"/>',
+  clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3.2 2"/>',
   ai: '<circle cx="6" cy="7" r="2"/><circle cx="18" cy="7" r="2"/><circle cx="12" cy="17" r="2"/><path d="M8 7h8M7 9l4 6M17 9l-4 6"/>',
 };
 export function icon(name, cls = '') {
@@ -171,7 +194,12 @@ export async function api(path, body) {
   const response = await fetch(path, options);
   let data = {};
   try { data = await response.json(); } catch { /* empty body */ }
-  if (!response.ok || data.error) throw new Error(data.error || `${path}: HTTP ${response.status}`);
+  if (!response.ok || data.error) {
+    // code (gatekeeper.py): 'sign-in' = an account is needed here; session.js then asks for it.
+    const error = Object.assign(new Error(data.error || `${path}: HTTP ${response.status}`), { status: response.status, code: data.code || '' });
+    if (error.code === 'sign-in') window.dispatchEvent(new CustomEvent('aerixis:sign-in', { detail: { path, command: body !== undefined, message: error.message } }));
+    throw error;
+  }
   return data;
 }
 /** Radio frames an object needs: the codec sends zlib-compressed JSON in 180-byte chunks. */
@@ -219,8 +247,14 @@ async function pollState() {
   } catch { store.stateOk = false; }
 }
 async function pollFleet() {
-  try { store.fleet = (await api('/api/fleet')).drones || []; store.fleetOk = true; }
-  catch { store.fleetOk = false; }
+  try {
+    store.fleet = (await api('/api/fleet')).drones || []; store.fleetOk = true;
+    // 2026-12-04: a reload restored tree choices for drones no longer in the fleet (sessionStorage):
+    // drop them once the fleet list is known, so Upload / Start all never count a stale tree.
+    const ids = new Set(store.fleet.map(d => d.drone_id));
+    const stale = [...store.assigned.keys()].filter(id => !ids.has(id));
+    if (store.fleet.length && stale.length) { stale.forEach(id => store.assigned.delete(id)); store.saveAssigned(); }
+  } catch { store.fleetOk = false; }
 }
 export async function refreshPorts() {
   try {
@@ -248,6 +282,29 @@ export function startPolling() {
 
 // ---------- derived helpers used by several pages ----------
 export function rescueOf(drone) { return drone?.data?.ros?.rescue?.data || null; }
+/** Fleet board (2026-12-03): every geotag the drones report, with its fleet ID '<drone>-<n>', who
+ *  tagged it and which drone dropped a package there (from each drone's own drops: by board ID,
+ *  own geotag number, or place within 3 m). Same rules as the GCS archive (backend/fleet_board.py). */
+export function fleetGeotags(drones) {
+  const rows = [], byId = new Map();
+  for (const d of drones) for (const t of (rescueOf(d)?.geotags || [])) {
+    const n = Number((String(t.id || '').match(/-(\d+)$/) || [])[1]);
+    const row = { ...t, drone: d.label || d.drone_id, fid: n ? `${d.drone_id}-${n}` : (t.id || t.label) };
+    rows.push(row); byId.set(row.fid, row);
+  }
+  const drops = [];
+  for (const d of drones) for (const x of (rescueOf(d)?.deliveries || [])) drops.push([d, x]);
+  drops.sort((a, b) => (a[1].t || 0) - (b[1].t || 0));
+  for (const [d, x] of drops) {
+    let row = (x.tag && byId.get(x.tag)) || (Number.isInteger(x.own_tag) && byId.get(`${d.drone_id}-${x.own_tag}`)) || null;
+    if (!row && Array.isArray(x.xy)) {
+      let best = 3.0;
+      for (const r of rows) { const l = r.local || []; const dist = Math.hypot((l[0] ?? 1e9) - x.xy[0], (l[1] ?? 1e9) - x.xy[1]); if (dist <= best) { best = dist; row = r; } }
+    }
+    if (row && !row.dropped_by) Object.assign(row, { dropped_by: d.label || d.drone_id, package: x.package || '' });
+  }
+  return rows;
+}
 export function linksOf(drone) { return drone?.data?.ros?.links || {}; }
 /** The drone's payload set-up as it reports it (2026-11-01): {capacity, loaded, remaining, servos,
  *  truth}, or null when the drone does not report one (older software, or not connected yet). */

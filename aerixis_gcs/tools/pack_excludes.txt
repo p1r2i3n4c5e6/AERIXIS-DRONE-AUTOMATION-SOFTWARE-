@@ -1,0 +1,41 @@
+# What no package ever contains (tools/build_deb.sh, build_windows.sh, build_release.sh). rsync --exclude-from.
+# This computer's own data: drone lists with pairing tokens, accounts, missions, records, logs, the chat model.
+/config/
+/mission_records/
+/flight_logs/
+/flight_analysis/
+/copilot_model/
+fleet*.json
+*.key
+*.pem
+*.jks
+*.pass
+*.log
+# Only needed by the people who build it.
+/tests/
+/tools/
+/installer/
+/docs/
+/dist/
+/build/
+/output/
+/tmp/
+/legacy/
+/fc_usb_profiles/
+/as2_ground_control/
+/resource/
+/setup.py
+/setup.cfg
+/package.xml
+.git/
+.github/
+.gitignore
+.claude/
+.pytest_cache/
+__pycache__/
+node_modules/
+*.egg-info/
+*.pyc
+*.tgz
+*.zip.part
+*.before_*

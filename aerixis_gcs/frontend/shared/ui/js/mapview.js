@@ -39,15 +39,49 @@ export function startGeolocation() {
   { enableHighAccuracy: true, maximumAge: 10000, timeout: 20000 });
 }
 const INDIA = [22.35, 78.67];
+/** The map view the operator left last time ({c: [lat, lon], z}), or null. */
+export function lastView() {
+  const c = prefs.get('mapCenter', null), z = prefs.get('mapZoom', null);
+  return Array.isArray(c) && isFinite(c[0]) && isFinite(c[1]) && isFinite(z) ? { c, z: Math.max(3, Math.min(z, 19)) } : null;
+}
+
+/** Auto zoom (2026-12-13, user: "I have to zoom manually on the Plan and Operations windows"). Returns
+ *  update(drones, {hold}) for the page's update loop, drones = [{id, latlon}]. The map goes to the drones the first
+ *  time each drone reports a GPS position; with no drone position yet, to this laptop's location the first time it is
+ *  known. Nothing moves if those are already on screen, while hold is set (drawing, a loaded area) or while the map
+ *  is hidden (it is done when the page is shown). The operator's own moves are kept between these events. */
+export function autoZoom(mapApi, element) {
+  const seen = new Set();
+  let gcsDone = false;
+  return (drones, { hold = false } = {}) => {
+    if (!mapApi?.autoFit || hold || !element.clientWidth || !element.clientHeight) return false;
+    const located = drones.filter(d => d.latlon && isFinite(d.latlon[0]) && isFinite(d.latlon[1]) && (d.latlon[0] || d.latlon[1]));
+    const fresh = located.filter(d => !seen.has(d.id));
+    if (fresh.length) {
+      fresh.forEach(d => seen.add(d.id)); gcsDone = true;
+      const pts = located.map(d => d.latlon);
+      if (!pts.every(p => mapApi.inView(p))) { mapApi.autoFit(pts); return true; }
+      return false;
+    }
+    if (!gcsDone && !seen.size && gcsPosition.fix) {
+      gcsDone = true;
+      const me = [gcsPosition.fix.lat, gcsPosition.fix.lon];
+      if (!mapApi.inView(me)) { mapApi.autoFit([me]); return true; }
+    }
+    return false;
+  };
+}
 // Same order as the drone cards: drone 1 blue, 2 pink, 3 teal, 4 violet, 5 amber, 6 coral.
-const DRONE_COLORS = ['#4f8df7', '#ec5fa0', '#16a596', '#9b6cf6', '#f0a12c', '#f27a5e'];
+export const DRONE_COLORS = ['#4f8df7', '#ec5fa0', '#16a596', '#9b6cf6', '#f0a12c', '#f27a5e'];
 
 export function createMap(element, { center, zoom } = {}) {
   if (!window.L) { element.textContent = 'Map library unavailable'; return null; }
   // Start where the operator was last seen (India by default), not at PX4's SITL home.
-  const start = center || (gcsPosition.fix ? [gcsPosition.fix.lat, gcsPosition.fix.lon] : INDIA);
+  // Then the last view (2026-12-13), not all of India, while neither the laptop nor a drone has a position yet.
+  const last = lastView();
+  const start = center || (gcsPosition.fix ? [gcsPosition.fix.lat, gcsPosition.fix.lon] : last ? last.c : INDIA);
   const map = L.map(element, { zoomControl: true, attributionControl: true, fadeAnimation: false, zoomAnimation: true, markerZoomAnimation: false })
-    .setView(start, zoom || (gcsPosition.fix ? 16 : 5));
+    .setView(start, zoom || (gcsPosition.fix ? 16 : last ? last.z : 5));
   map.attributionControl.setPrefix('');
   const bases = baseLayers();
   const chosen = bases[prefs.get('mapBase', 'Hybrid')] ? prefs.get('mapBase', 'Hybrid') : 'Hybrid';
@@ -85,7 +119,7 @@ export function createMap(element, { center, zoom } = {}) {
   const layers = { arena: L.layerGroup().addTo(map), area: L.layerGroup().addTo(map), lanes: L.layerGroup().addTo(map), trails: L.layerGroup().addTo(map),
     drones: L.layerGroup().addTo(map), geotags: L.layerGroup().addTo(map) };
   // Remember where the operator looks: Connect -> Simulation uses it as the arena location.
-  map.on('moveend', () => { const c = map.getCenter(); prefs.set('mapCenter', [+c.lat.toFixed(7), +c.lng.toFixed(7)]); });
+  map.on('moveend', () => { const c = map.getCenter(); prefs.set('mapCenter', [+c.lat.toFixed(7), +c.lng.toFixed(7)]); prefs.set('mapZoom', map.getZoom()); });
   const markers = new Map(), trails = new Map();
   let userMoved = false, tagKey = '', arenaKey = '';
   map.on('dragstart', () => { userMoved = true; });
@@ -147,18 +181,33 @@ export function createMap(element, { center, zoom } = {}) {
       for (const [id, m] of markers) if (!seen.has(id)) { layers.drones.removeLayer(m); markers.delete(id); layers.trails.removeLayer(trails.get(id)); trails.delete(id); }
       return bounds;
     },
+    /** Smooth live position (2026-12-05): move an existing marker between status updates (no rebuild, no
+     *  tooltip work); the trail grows every ~2 m. Called many times a second by the Operations page. */
+    moveDrone(id, latlon, yawDeg) {
+      const m = markers.get(id);
+      if (!m || !latlon) return;
+      m.setLatLng(latlon);
+      if (yawDeg != null) {
+        const el = m.getElement()?.querySelector('.drone-marker');
+        if (el) el.style.transform = `rotate(${Math.round(-yawDeg + 90)}deg)`;
+      }
+      const trail = trails.get(id), pts = trail.getLatLngs(), last = pts[pts.length - 1];
+      if (!last || map.distance(last, latlon) > 2.0) { pts.push(L.latLng(latlon)); if (pts.length > 300) pts.shift(); trail.setLatLngs(pts); }
+    },
     clearTrails() { for (const t of trails.values()) t.setLatLngs([]); },
     showGeotags(tags) {
-      const key = tags.map(t => t.id || `${t.latitude},${t.longitude}`).join('|') + '|' + arenaKey;
+      const key = tags.map(t => `${t.fid || t.id || `${t.latitude},${t.longitude}`}:${t.dropped_by || ''}`).join('|') + '|' + arenaKey;
       if (key === tagKey) return; tagKey = key;
       layers.geotags.clearLayers();
       for (const t of tags) {
         // Simulation arena: how far the geotag is from the nearest real (ground-truth) person.
         const truth = nearestTruth(t.latitude, t.longitude);
         const check = truth ? `<br><span class="geo-truth">Arena check: ${truth.dist.toFixed(1)} m from ${truth.name}</span>` : '';
-        L.marker([t.latitude, t.longitude], { icon: L.divIcon({ html: '<div class="geo-marker"></div>', className: '', iconSize: [18, 18], iconAnchor: [9, 18] }) })
-          .addTo(layers.geotags).bindTooltip(`${t.label}${truth ? ` · ${truth.dist.toFixed(1)} m off` : ''}`, { direction: 'right', offset: [8, -10] })
-          .bindPopup(`<b>${t.label}</b> · ${t.drone || ''}<br>${t.latitude.toFixed(7)}, ${t.longitude.toFixed(7)}<br>±${t.sigma_m} m${check}`);
+        // Fleet board (2026-12-03): green = a package was dropped here, red = not yet.
+        const name = t.fid || t.label, drop = t.dropped_by ? `Package dropped by ${t.dropped_by}${t.package ? ` (${t.package})` : ''}` : 'No package yet';
+        L.marker([t.latitude, t.longitude], { icon: L.divIcon({ html: `<div class="geo-marker${t.dropped_by ? ' geo-delivered' : ''}"></div>`, className: '', iconSize: [18, 18], iconAnchor: [9, 18] }) })
+          .addTo(layers.geotags).bindTooltip(`${name}${t.dropped_by ? ' · package ✓' : ''}${truth ? ` · ${truth.dist.toFixed(1)} m off` : ''}`, { direction: 'right', offset: [8, -10] })
+          .bindPopup(`<b>${name}</b> · tagged by ${t.drone || ''}<br>${drop}<br>${t.latitude.toFixed(7)}, ${t.longitude.toFixed(7)}<br>±${t.sigma_m} m${check}`);
       }
     },
     /** Simulation: the rescue arena outline and its ground-truth people (null clears it). */
@@ -176,9 +225,19 @@ export function createMap(element, { center, zoom } = {}) {
           .addTo(layers.arena).bindTooltip(`${p.name} (ground truth)`, { direction: 'top' });
       if (!userMoved && !markers.size) map.fitBounds(outline.getBounds(), { padding: [20, 20] });
     },
-    follow(points) { if (!userMoved && points.length) map.fitBounds(L.latLngBounds(points).pad(.6), { maxZoom: 19, animate: false }); },
+    // maxZoom 18: satellite imagery has no tiles beyond it in many areas ("Map data not yet available").
+    follow(points) { if (!userMoved && points.length) map.fitBounds(L.latLngBounds(points).pad(.6), { maxZoom: 18, animate: false }); },
     focus(latlon) { if (latlon) { userMoved = true; map.setView(latlon, Math.max(map.getZoom(), 19)); } },
     resetView() { userMoved = false; },
+    /** True when latlon is on screen and the map is zoomed in to street level. */
+    inView(latlon) { return map.getZoom() >= 13 && map.getBounds().contains(latlon); },
+    /** Show these points now, even after the operator moved the map (auto zoom). */
+    autoFit(points) {
+      if (!points.length) return;
+      map.invalidateSize(); userMoved = false;
+      if (points.length === 1) map.setView(points[0], Math.max(map.getZoom(), 17), { animate: false });
+      else map.fitBounds(L.latLngBounds(points).pad(.6), { maxZoom: 18, animate: false });
+    },
     /** Centre on the drone icons (one: zoom 17, several: all in view). False when no drone has a position. */
     showAllDrones() {
       const pts = [...markers.values()].map(m => m.getLatLng());

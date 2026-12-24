@@ -9,6 +9,7 @@ The trees describe control flow only. Every physical operation stays guarded by
 the runtime's own interlocks; generating a tree never arms, moves or releases
 anything.
 """
+import copy
 import math
 import xml.etree.ElementTree as ET
 
@@ -30,11 +31,23 @@ DELIVERY_LAYER_M = 5.0
 
 # track_distance_m / track_record (2026-11-12): TrackTarget keeps this distance from the person
 # (0 = holds its position, as before) and records the camera video while tracking (1 = yes).
+# Speed limits (2026-12-02). Survey/search: 5 m/s. SITL (human_geotag_resume, 2 people, 12 m): before the
+# re-lock fix 5 m/s geotagged only 1/2 (the camera re-locked the person just geotagged and blanket lock
+# blocks blinded it while the next person passed); with tagged/deferred people as tracker image exclusions
+# 5 m/s geotagged 2/2 twice (survey 94 s vs 109 s at 3 m/s, 153 s at 1.5 m/s). Delivery legs: 5 m/s.
+# Return / transit legs (no searching): 8 m/s. PX4's own MPC_XY_VEL_MAX (default 12 m/s) must be above
+# these on the flight controller.
+MAX_SURVEY_SPEED_MPS = 5.0
+MAX_DELIVERY_SPEED_MPS = 5.0
+MAX_FLIGHT_SPEED_MPS = 8.0
+MIN_SWEEP_PERIOD_S = 4.0     # fastest gimbal side sweep the A8 follows smoothly
+
+SEARCH_PITCH_CEILING_DEG = 0.0   # level; was -45 (2026-12-10 user: too strict)
 VISION_DEFAULTS = dict(search_pitch_deg=-45.0, lost_timeout_s=3.0, track_duration_s=0.0,
                        track_distance_m=0.0, track_record=0.0,
                        orbit_radius_m=10.0, orbit_laps=2.0, orbit_speed=1.0,
                        approach_speed=1.0, rtl_speed=2.0, suppress_s=8.0, mesh_wait_s=30.0,
-                       search_time_s=600.0, scan_rate_dps=12.0, delivery_wait_s=1500.0, delivery_speed=1.5,
+                       search_time_s=600.0, scan_rate_dps=12.0, delivery_wait_s=1500.0, delivery_speed=4.0,
                        airborne_wait_s=120.0, sweep_deg=-1.0, sweep_period_s=0.0)
 
 
@@ -53,15 +66,21 @@ def search_sweep(altitude_m, spacing_m, speed_mps, hfov_deg=65.0, vfov_deg=42.0,
         raise ValueError('Search sweep needs altitude, spacing, speed and a camera field of view')
     nadir = h * math.tan(math.radians(hfov_deg / 2.0))
     if nadir >= need:
-        return dict(sweep_deg=0.0, period_s=8.0, swath_m=round(2 * nadir, 1), nadir_swath_m=round(2 * nadir, 1), covered=True)
+        return dict(sweep_deg=0.0, period_s=8.0, swath_m=round(2 * nadir, 1), nadir_swath_m=round(2 * nadir, 1), covered=True,
+                    fast_enough=True, max_speed_mps=MAX_SURVEY_SPEED_MPS)
     tilt = math.degrees(math.atan(need / h)) - vfov_deg / 2.0
     covered = tilt <= 60.0
+    along_m = 2.0 * h * math.tan(math.radians(hfov_deg / 2.0))
+    # Faster than this, the next sweep starts after the ground has moved more than one footprint:
+    # strips beside the lane would pass unseen (2026-12-02).
+    max_speed = 0.8 * along_m / MIN_SWEEP_PERIOD_S
     tilt = max(2.0, min(60.0, tilt))
     along = 2.0 * h * math.tan(math.radians(hfov_deg / 2.0))
-    period = max(4.0, min(20.0, 0.8 * along / float(speed_mps)))
+    period = max(MIN_SWEEP_PERIOD_S, min(20.0, 0.8 * along / float(speed_mps)))
     swath = 2.0 * h * math.tan(math.radians(tilt + vfov_deg / 2.0))
     return dict(sweep_deg=round(tilt, 1), period_s=round(period, 1), swath_m=round(swath, 1),
-                nadir_swath_m=round(2 * nadir, 1), covered=covered)
+                nadir_swath_m=round(2 * nadir, 1), covered=covered,
+                fast_enough=float(speed_mps) <= max_speed + 1e-9, max_speed_mps=round(max_speed, 1))
 
 
 def node(kind, children=None, **ports):
@@ -209,7 +228,8 @@ TAKEOFF_SPEED_MPS = 1.0
 
 def _sweep_ports(o):
     """SetGimbalSearch ports: pitch, plus the planned side sweep for a straight-down search."""
-    ports = dict(pitch_deg=o['search_pitch_deg'])
+    # Never above level (2026-12-10, user: the camera must never face upward; -45 was too strict).
+    ports = dict(pitch_deg=min(SEARCH_PITCH_CEILING_DEG, float(o['search_pitch_deg'])))
     if float(o.get('sweep_deg', -1)) >= 0 and float(o['search_pitch_deg']) <= -80:
         ports.update(sweep_deg=o['sweep_deg'], sweep_period_s=o['sweep_period_s'])
     return ports
@@ -352,9 +372,73 @@ def vision_mission(mode, points, swarm_id, segment_ids=None, speed=.5, fleet_siz
         if area:
             # Only people standing inside the KML area count as detections.
             steps.append(_search_area(area))
-    steps += [body, *_end_steps(finish, o['rtl_speed']),
-              node('Disarm', service_name='set_arming_state')]
+    steps.append(body)
+    drops = mode == 'human_geotag_drop_resume' and swarm
+    if swarm and o.get('help_lanes') and mode != 'human_orbit':
+        # Help first, then deliver (user, 2026-12-05): after its own lanes a drone helps a slower drone's
+        # lanes; only when no lanes are left does it deliver its packages to the open geotags. Who takes
+        # which person is the fleet-wide soonest-arrival assignment (swarm agent, work.cpp), which already
+        # counts drones that are still flying lanes, so a person next to a busy drone waits for it.
+        incident = body['children'][0] if body['type'] == 'ReactiveFallback' else None
+        steps.append(help_step(o, speed, incident))
+        if drops:
+            steps.append(delivery_tail(o, name='AfterHelpDeliverToOpenGeotags'))
+    elif drops:
+        steps.append(delivery_tail(o))
+    steps += [*_end_steps(finish, o['rtl_speed']), node('Disarm', service_name='set_arming_state')]
     return _wrap_flight(steps, emergency, o['rtl_speed'])
+
+
+def encode_lanes(fleet_lanes):
+    """Every drone's planned waypoints as the HelpRemainingLanes port: "drone0:x,y,z;x,y,z|drone1:..."
+    (waypoint i of a drone; lane N = waypoints 2N -> 2N+1, segment ids leg_N_start / leg_N_end)."""
+    return '|'.join('%s:%s' % (drone, ';'.join(','.join('%.2f' % float(v) for v in pose[:3]) for pose in poses))
+                    for drone, poses in sorted(fleet_lanes.items()) if poses)
+
+
+def help_step(o, speed, incident=None):
+    """Cooperative swarm phase 3 (2026-12-04): after its own lanes (and the deliveries open right now),
+    the drone helps a slower drone: the swarm agent chooses whose remaining lanes to split and the
+    owner agrees over the mesh; this drone then flies the far half of them (approved legs of the
+    owner's plan, in every signed plan as fleet_lanes). People found on the way are answered as on
+    its own lanes (the same incident branch first). Nothing to help ends the step normally.
+
+      ReactiveFallback HelpLanesAndGeotag [ <incident>, HelpRemainingLanes (lanes, speed) ]
+    """
+    help_node = node('HelpRemainingLanes', lanes=o['help_lanes'], speed=speed, timeout_s=1800)
+    if incident is None:
+        return help_node
+    return node('ReactiveFallback', name='HelpLanesAndGeotag', children=[copy.deepcopy(incident), help_node])
+
+
+def delivery_tail(o, wait_s=None, name='AfterLanesDeliverToOpenGeotags'):
+    """Cooperative swarm phase 2 (2026-12-04): after its own lanes, a search drone that still has
+    packages delivers to OPEN geotags of ANY drone of the fleet (no drop yet, not being served), one
+    after the other while packages last, then returns. Which person it takes comes from the work
+    picker in swarm_agent (the soonest free drone with packages and battery; more packages wins a
+    near-tie), so two drones never serve the same person. No open geotag within airborne_wait_s, or
+    no package left, ends the tail normally. A failed delivery does not stop the return: the drone
+    flies home and the mission result reports "delivery not done: <reason>" (C++ tree runner).
+
+      ForceSuccess AfterLanesDeliverToOpenGeotags
+        KeepRunningUntilFailure
+          Sequence DeliverWhilePackagesLeft
+            PayloadAvailable, AcquireTarget (airborne_wait_s),
+            RetryUntilSuccessful x3 [ Sequence DeliverToTarget [ FlyToTarget (delivery_speed), DropAtTarget ] ]
+    """
+    speed = float(o['delivery_speed'])
+    if not 0 < speed <= MAX_DELIVERY_SPEED_MPS:
+        raise ValueError('Delivery speed must be in (0, %g] m/s' % MAX_DELIVERY_SPEED_MPS)
+    airborne = float(o['airborne_wait_s'] if wait_s is None else wait_s)
+    if not 10 <= airborne <= 1800:
+        raise ValueError('In-air wait for the next person must be 10..1800 s')
+    deliver = node('RetryUntilSuccessful', num_attempts=3, children=[
+        node('Sequence', name='DeliverToTarget', children=[
+            node('FlyToTarget', speed=speed, timeout_s=600), node('DropAtTarget', timeout_s=30)])])
+    return node('ForceSuccess', name=name, children=[
+        node('KeepRunningUntilFailure', children=[
+            node('Sequence', name='DeliverWhilePackagesLeft', children=[
+                node('PayloadAvailable'), node('AcquireTarget', timeout_s=int(airborne)), deliver])])])
 
 
 def delivery_mission(height, swarm_id, fleet_size=1, emergency='RTL', finish='RTL', **options):
@@ -388,8 +472,8 @@ def delivery_mission(height, swarm_id, fleet_size=1, emergency='RTL', finish='RT
     if not 10 <= wait <= 1800:
         raise ValueError('Delivery wait must be 10..1800 s')
     speed = float(o['delivery_speed'])
-    if not 0 < speed <= 3:
-        raise ValueError('Delivery speed must be in (0, 3] m/s')
+    if not 0 < speed <= MAX_DELIVERY_SPEED_MPS:
+        raise ValueError('Delivery speed must be in (0, %g] m/s' % MAX_DELIVERY_SPEED_MPS)
     airborne = float(o['airborne_wait_s'])
     if not 10 <= airborne <= 1800:
         raise ValueError('In-air wait for the next person must be 10..1800 s')

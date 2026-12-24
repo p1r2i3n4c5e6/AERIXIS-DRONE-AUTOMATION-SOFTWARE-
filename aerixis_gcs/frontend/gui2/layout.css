@@ -36,7 +36,7 @@
   border-radius:2px 2px 0 0;background:var(--color-accent);box-shadow:none}
 .layout-next .nx-tabs .step.done .step-ic{color:var(--color-ok)}
 .layout-next .nx-tabs .step.active.done .step-ic{color:var(--color-accent)}
-.layout-next .nx-tabs .oc-step{margin-left:var(--space-xs)}
+.layout-next .nx-tabs .oc-step{margin:0}.layout-next .nx-tabs .oc-step::before{display:none}
 .layout-next .nx-tabs .oc-step b{display:none}
 .layout-next .nx-top .pill,.layout-next .nx-top .btn,.layout-next .nx-top .icon-btn{flex:none;white-space:nowrap}
 @media (max-width:1280px){.layout-next #mode-pill{display:none}}
@@ -67,6 +67,14 @@
 .layout-next .page-intro{margin-bottom:var(--space-lg)}
 .layout-next .page-intro h2{font-size:30px}
 
+/* ---------- Operations in the full window ----------
+   gcs.css arranges this for a menu column on the left. Here is one column: the map takes all of it, the bars go, and the
+   top bar slides in when the mouse touches the top edge. The flight buttons move onto the map (page-live.js). */
+.layout-next .nx-app.ops-full{grid-template-rows:0 minmax(0,1fr)}
+.layout-next .nx-app.ops-full .nx-top{grid-area:1/1;z-index:30}
+.layout-next .nx-app.ops-full .nx-main{grid-area:2/1;height:100vh}
+.layout-next .nx-app.ops-full :is(.nx-context,.nx-status){display:none}
+
 /* ---------- status bar ---------- */
 .layout-next .nx-status{display:flex;align-items:center;gap:var(--space-md);padding:0 var(--space-lg);height:34px;min-width:0;
   background:var(--color-paper);border-top:1px solid var(--color-line);font-size:var(--text-xs);color:var(--color-ink-3);white-space:nowrap;overflow:hidden}
@@ -77,6 +85,7 @@
   border:1px solid var(--color-line);color:var(--color-ink);border-radius:6px}
 .layout-next .nx-foot .side-link{margin:0;color:var(--color-ink-3)!important;font-size:var(--text-xs)}
 .layout-next .nx-foot .side-link:hover{color:var(--color-ink)!important}
+.layout-next .nx-foot .nav-count:not(:empty){margin-left:5px}
 .layout-next .nx-switch{color:var(--color-accent);font-weight:600;text-decoration:none;flex:none}
 .layout-next .nx-switch:hover{text-decoration:underline}
 

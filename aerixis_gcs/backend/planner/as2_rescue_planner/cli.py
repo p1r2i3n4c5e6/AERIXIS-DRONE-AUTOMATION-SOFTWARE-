@@ -27,7 +27,7 @@ def build_parser():
     parser.add_argument('--corridor-m', type=float, default=DEFAULT_CORRIDOR_M,
                         help='Separation corridor between partitions (default %(default)s)')
     parser.add_argument('--speed-mps', type=float, default=0.5,
-                        help='Planned cruise speed used for endurance estimates (0, 2] m/s)')
+                        help='Planned survey speed (0, 5] m/s)')
     parser.add_argument('--mission-id', default='', help='Mission identity for the manifest')
     parser.add_argument('--area', default=None,
                         help='Area name to plan; required when the KML has several')

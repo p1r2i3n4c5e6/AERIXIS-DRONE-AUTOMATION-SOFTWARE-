@@ -17,7 +17,7 @@ are emitted, so every tree passes the onboard registry validation without new C+
 the GCS starts from the real mission.
 """
 from .trees import (_sweep_ports, VISION_DEFAULTS, VISION_MODES, END_ACTIONS, _coverage, _end_steps, _search_area,
-                    _takeoff_steps, _wait_for, _wrap_flight, node, track_ports)
+                    _takeoff_steps, _wait_for, _wrap_flight, delivery_tail, help_step, node, track_ports)
 
 MISSION_TYPES = ('coverage', 'watch', 'track')
 SPEC_DEFAULTS = dict(camera=True, payload=False, type='coverage', detect=True, geotag=True,
@@ -163,8 +163,18 @@ def custom_mission(spec, points, swarm_id, segment_ids=None, speed=.5, fleet_siz
         steps += [_search_pose(o), _wait_for('VisionHealthy', 10000)]
         if area:
             steps.append(_search_area(area))
-    steps += [body, *_end_steps(s['finish'], o['rtl_speed']),
-              node('Disarm', service_name='set_arming_state')]
+    steps.append(body)
+    drops = s['drop'] and swarm and not watch
+    if swarm and not watch and o.get('help_lanes'):
+        # Cooperative phases 2 + 3 (trees.vision_mission): help a slower drone first, then deliver.
+        incident = body['children'][0] if body['type'] == 'ReactiveFallback' else None
+        steps.append(help_step(o, speed, incident))
+        if drops:
+            steps.append(delivery_tail(o, name='AfterHelpDeliverToOpenGeotags'))
+    elif drops:
+        # Cooperative phase 2: after its lanes, deliver to any drone's open geotags (trees.delivery_tail).
+        steps.append(delivery_tail(o))
+    steps += [*_end_steps(s['finish'], o['rtl_speed']), node('Disarm', service_name='set_arming_state')]
     return _wrap_flight(steps, s['emergency'], o['rtl_speed'])
 
 

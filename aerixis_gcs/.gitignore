@@ -1,9 +1,28 @@
+# This computer's own data. config/ holds the drones' pairing tokens and the accounts: never commit it.
+/config/
+/mission_records/
+/flight_logs/
+/flight_analysis/
+/copilot_model/
+fleet.json
+fleet_sim.json*
+*.key
+*.pem
+*.jks
+*.pass
+*.log
+
+# Made by the tools
+/dist/
+/build/
+/output/
+/tmp/
 __pycache__/
 *.pyc
-build/
+.pytest_cache/
+node_modules/
 *.egg-info/
-config/fleet.json
-*.before_phase*
-config/fleet_sim.json*
-config/simulation.json
-dist/
+*.zip.part
+*.before_*
+/legacy/
+.claude/

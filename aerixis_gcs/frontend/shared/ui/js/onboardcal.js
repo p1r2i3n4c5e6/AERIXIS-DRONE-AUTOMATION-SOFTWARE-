@@ -140,11 +140,14 @@ function build() {
   addEventListener('hashchange', () => { if (open) close(); });     // browser Back / another page
 }
 
-export function openOnboardCal() {
+/** address ('192.168.144.21:8090') and droneId: open that drone's panel (Networks page); without them the last one. */
+export function openOnboardCal(address = '', droneId = '') {
   if (!view) build();
   if (open) return;
   open = true;
   fillDrones();
+  if (droneId && [...droneSel.options].some(o => o.value === droneId)) droneSel.value = droneId;
+  if (address) addr.value = address;
   if (!addr.value) addr.value = savedAddr(droneSel.value);
   view.hidden = false;
   document.documentElement.classList.add('oc-open');
@@ -165,7 +168,7 @@ function close() {
 
 // Menu entry, styled like the workspace steps; not a step itself (no "Next", no guard).
 export function onboardCalButton() {
-  return h('button', { class: 'step oc-step', 'data-page': 'onboard-cal', style: { '--step': COLOR }, title: 'Onboard calibration — sensors, gimbal, links on the drone',
+  return h('button', { class: 'step oc-step', 'data-page': 'onboard-cal', 'data-needs': 'onboard', style: { '--step': COLOR }, title: 'Onboard calibration — sensors, gimbal, links on the drone',
     onclick: () => openOnboardCal() },
     h('span', { class: 'step-ic', html: icon('gps') }), h('span', {}, h('b', {}, 'Onboard calibration'), h('small', {}, 'Sensors · gimbal · links')),
     h('span', { class: 'tick', html: icon('arrow') }));

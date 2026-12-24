@@ -2,30 +2,36 @@
 // one tree per drone, assigned straight to Upload (the trees are reviewed there).
 import { sim, arenaKml } from './simarena.js';
 import { h, icon, card, badge, hint, api, store, prefs, toast, fill, isFresh, linksOf, rescueOf, payloadOf, cameraOf, radioFrames, confirmDialog } from './core.js';
-import { createMap } from './mapview.js';
+import { createMap, autoZoom } from './mapview.js';
 import { createAreaDrawer, kmlFromPoints, polygonStats, selfIntersects, fmtArea, fmtLen } from './areadraw.js';
 import { parseXml, countNodes, loadCatalog } from './tree.js';
 import { gnss } from './dronecard.js';
-import { catalog, isCustom, customById, emergencyAction, setEmergencyAction, deleteMission } from './missions.js';
+import { features } from './features.js';
+import { catalog, isCustom, customById, emergencyAction, setEmergencyAction, deleteMission, isStudio, treeById, studioNeeds, loadMissions } from './missions.js';
 import { openBuilder } from './builder.js';
+import { openStudio } from './btstudio.js';
 import { saveMission } from './missions.js';
 
 // Option catalogue: [key, label, default, min, max, remembered-as (default: key)]
 const O = {
   altitude_m: ['altitude_m', 'Altitude above take-off (m)', 15, 1, 50],
   spacing_m: ['spacing_m', 'Lane spacing (m)', 15, 2, 200],
-  // Area split (2026-11-02): 0 = strips (bands of lanes), 1 = squares (a near-square grid, 2 x 2 for 4).
-  split_grid: ['split_grid', 'Area split between drones', 0, 0, 1],
-  speed_mps: ['speed_mps', 'Survey speed (m/s)', 1.5, 0.1, 2],
-  transit_mps: ['speed_mps', 'Transit speed to station (m/s)', 1.5, 0.1, 2],
-  heading_deg: ['heading_deg', 'Lane heading (°)', 0, -180, 180],
+  // Area split (2026-11-02): 0 = strips (bands of lanes), 1 = squares (a near-square grid, 2 x 2 for 4),
+  // 2 = best (2026-12-05: the planner plans both with EQUAL AREA per drone and keeps the faster one).
+  split_grid: ['split_grid', 'Area split between drones', 2, 0, 2],
+  speed_mps: ['speed_mps', 'Survey speed (m/s)', 4, 0.1, 5],
+  transit_mps: ['speed_mps', 'Transit speed to station (m/s)', 4, 0.1, 5],
+  // 2026-12-12 (mission 43 zig-zag): lanes along the area's long side by default; the heading only when chosen.
+  lane_align: ['lane_align', 'Lane direction', 0, 0, 1],
+  heading_deg: ['heading_deg', 'Lane heading (°, used when the direction is "Heading below")', 0, -180, 180],
   corridor_m: ['corridor_m', 'Separation between drones (m)', 2.5, 0, 100],
-  search_pitch_deg: ['search_pitch_deg', 'Gimbal search pitch (°)', -45, -90, 0],
-  // Geotag missions search straight down, the camera swinging to both sides of the lane
-  // (2026-10-31); remembered apart from the forward-looking pitch of track/orbit missions.
-  search_pitch_nadir: ['search_pitch_deg', 'Gimbal search pitch (°, -90 = straight down, sweeping sideways)', -90, -90, 0, 'search_pitch_nadir'],
+  search_pitch_deg: ['search_pitch_deg', 'Gimbal search pitch (°, 0 = level, -45 = 45° down; never above level)', -45, -90, 0],
+  // Geotag missions: 45 deg down facing forward by default (2026-12-10, user: straight down lost people under
+  // the drone while it slowed down); -90 = straight down, sweeping sideways (2026-10-31) stays selectable.
+  // Remembered under a new name so an old remembered -90 does not come back.
+  search_pitch_nadir: ['search_pitch_deg', 'Gimbal search pitch (°, -45 = 45° down facing forward; -90 = straight down; max 0 = level)', -45, -90, 0, 'search_pitch_geotag'],
   lost_timeout_s: ['lost_timeout_s', 'Person lost after (s)', 3, 0.5, 30],
-  rtl_speed: ['rtl_speed', 'Return speed (m/s)', 2, 0.3, 3],
+  rtl_speed: ['rtl_speed', 'Return speed (m/s)', 4, 0.3, 8],
   track_duration_s: ['track_duration_s', 'Track for (s, 0 = until lost)', 0, 0, 1700],
   // 2026-11-12: follow the person at a kept distance (0 = hold position, else 5-40 m) and record video onboard.
   track_distance_m: ['track_distance_m', 'Follow distance (m, 0 = hold position, else 5 … 40)', 0, 0, 40],
@@ -33,7 +39,7 @@ const O = {
   track_wait_s: ['search_time_s', 'Without a KML: wait for a person up to (s)', 900, 30, 1740, 'track_wait_s'],
   approach_speed: ['approach_speed', 'Approach speed (m/s)', 1, 0.2, 2],
   delivery_wait_s: ['delivery_wait_s', 'Delivery drones wait for a geotag up to (s)', 1500, 10, 1800],
-  delivery_speed: ['delivery_speed', 'Delivery flight speed (m/s)', 1.5, 0.3, 3],
+  delivery_speed: ['delivery_speed', 'Delivery flight speed (m/s)', 4, 0.3, 5],
   // Height layers (2026-11-01): delivery drones fly above the search drones so they never meet.
   delivery_altitude_m: ['delivery_altitude_m', 'Delivery flight height (m, 0 = 5 m above the search height)', 0, 0, 50],
   // Camera field of view for the straight-down search sweep: 0 = what each drone reports.
@@ -48,8 +54,9 @@ const O = {
 };
 
 // Options shown as a choice instead of a number: name -> labels of the values 0, 1.
-const SELECTS = { split_grid: ['Strips (bands of lanes)', 'Squares (one per drone)'],
-  track_record: ['Off', 'On (video saved on the drone)'] };
+const SELECTS = { split_grid: ['Strips (parallel bands, equal area)', 'Blocks (2 x 2 for 4 drones, equal area)', 'Best (planner picks, equal area)'],
+  track_record: ['Off', 'On (video saved on the drone)'],
+  lane_align: ["Along the area's long side (auto)", 'Heading below'] };
 // Area "around the drones" (no KML, 2026-11-12): half the side of the square, metres.
 const LOCAL_RADII = [50, 100, 150, 250, 400];
 
@@ -61,7 +68,7 @@ const GNSS_REQ = ['gnss', 'GNSS 3D fix, ≥ 6 satellites, HDOP ≤ 2.5', d => gn
 
 export const MISSIONS = [
   { id: 'human_track_rtl', n: 1, title: 'Track & target', ic: 'person', summary: 'Lock and track the first person — over survey lanes, or with no KML right over the drones; follow at a set distance, record video; return when lost.',
-    options: ['altitude_m', 'spacing_m', 'split_grid', 'speed_mps', 'heading_deg', 'corridor_m', 'search_pitch_deg', 'lost_timeout_s', 'track_duration_s', 'track_distance_m', 'track_record', 'approach_speed', 'track_wait_s', 'rtl_speed'],
+    options: ['altitude_m', 'spacing_m', 'split_grid', 'speed_mps', 'lane_align', 'heading_deg', 'corridor_m', 'search_pitch_deg', 'lost_timeout_s', 'track_duration_s', 'track_distance_m', 'track_record', 'approach_speed', 'track_wait_s', 'rtl_speed'],
     requires: [...VISION_REQ],
     does: ['Flies survey lanes inside the KML area only.', 'Only a person standing inside the area counts as a detection.',
       'Holds position, faces the person and keeps the gimbal lock — or follows them at the set distance, and records video if set.',
@@ -80,13 +87,13 @@ export const MISSIONS = [
     limits: ['Orbit radius 3–100 m; the circle may extend beyond the KML edge by up to the radius.', 'Orbit speed ≤ 3 m/s.',
       'Keep the radius larger than obstacles around the person (trees, poles).'] },
   { id: 'human_geotag_resume', n: 3, title: 'Geotag & resume', ic: 'pin', summary: 'Survey; fly overhead each person, geotag, release the lock, resume.',
-    options: ['altitude_m', 'spacing_m', 'split_grid', 'speed_mps', 'heading_deg', 'corridor_m', 'search_pitch_nadir', 'camera_hfov_deg', 'camera_vfov_deg', 'lost_timeout_s', 'approach_speed', 'rtl_speed'],
+    options: ['altitude_m', 'spacing_m', 'split_grid', 'speed_mps', 'lane_align', 'heading_deg', 'corridor_m', 'search_pitch_nadir', 'camera_hfov_deg', 'camera_vfov_deg', 'lost_timeout_s', 'approach_speed', 'rtl_speed'],
     requires: [...VISION_REQ, GNSS_REQ],
     does: ['Flies survey lanes inside the KML area.', 'For each new person inside the area: approaches until the gimbal looks straight down, records latitude/longitude.',
       'Releases the lock, looks away, resumes the lane from the interruption point.', 'People within 6 m of an earlier geotag are not tagged twice.'],
     limits: ['Geotag accuracy depends on GNSS quality and flat ground (shown as ± metres).'] },
-  { id: 'human_geotag_drop_resume', n: 4, title: 'Geotag + drop', ic: 'gift', summary: 'Mission 3 plus one payload release over the first person at nadir.',
-    options: ['altitude_m', 'spacing_m', 'split_grid', 'speed_mps', 'heading_deg', 'corridor_m', 'search_pitch_nadir', 'camera_hfov_deg', 'camera_vfov_deg', 'lost_timeout_s', 'approach_speed', 'rtl_speed'],
+  { id: 'human_geotag_drop_resume', n: 4, title: 'Geotag + drop', payloadChoice: true, ic: 'gift', summary: 'Mission 3 plus one payload release over the first person at nadir.',
+    options: ['altitude_m', 'spacing_m', 'split_grid', 'speed_mps', 'lane_align', 'heading_deg', 'corridor_m', 'search_pitch_nadir', 'camera_hfov_deg', 'camera_vfov_deg', 'lost_timeout_s', 'approach_speed', 'delivery_speed', 'airborne_wait_s', 'rtl_speed'],
     requires: [...VISION_REQ, GNSS_REQ,
       ['flight', 'Flight allowed and overhead drop envelope verified in the aircraft profile', d => !!d.data?.flight_enabled, d => d.data?.flight_enabled ? 'yes' : 'no']],
     does: ['Everything in mission 3.', 'Over the first geotagged person: releases the payload once, only when steady and inside the drop height window.',
@@ -98,7 +105,7 @@ export const MISSIONS = [
     // Planned as a custom mission: every drone searches and geotags; the chosen drones also orbit.
     features: { camera: true, payload: false, type: 'coverage', detect: true, geotag: true, orbit: false, drop: false, resume: true, finish: 'RTL', emergency: 'RTL' },
     orbitFeatures: { camera: true, payload: false, type: 'coverage', detect: true, geotag: true, orbit: true, drop: false, resume: true, finish: 'RTL', emergency: 'RTL' },
-    options: ['altitude_m', 'spacing_m', 'split_grid', 'speed_mps', 'heading_deg', 'corridor_m', 'search_pitch_nadir', 'camera_hfov_deg', 'camera_vfov_deg', 'lost_timeout_s', 'approach_speed', 'orbit_radius_m', 'orbit_laps', 'orbit_speed', 'rtl_speed'],
+    options: ['altitude_m', 'spacing_m', 'split_grid', 'speed_mps', 'lane_align', 'heading_deg', 'corridor_m', 'search_pitch_nadir', 'camera_hfov_deg', 'camera_vfov_deg', 'lost_timeout_s', 'approach_speed', 'orbit_radius_m', 'orbit_laps', 'orbit_speed', 'rtl_speed'],
     requires: [...VISION_REQ, GNSS_REQ],
     does: ['No Generate step: as soon as the area is set (file, drawn, or the arena) and the conditions are accepted, the lanes are planned and assigned automatically.',
       'Every aircraft flies its share of the area, camera straight down and sweeping sideways.',
@@ -111,7 +118,7 @@ export const MISSIONS = [
   { id: 'search_deliver', n: 7, title: 'Search, geotag & deliver', ic: 'gift', auto: true, roleChoice: true, delivers: true,
     summary: 'Search drones geotag people; delivery drones get the geotags over the mesh, split them and drop a package to each.',
     features: { camera: true, payload: false, type: 'coverage', detect: true, geotag: true, orbit: false, drop: false, resume: true, finish: 'RTL', emergency: 'RTL' },
-    options: ['altitude_m', 'spacing_m', 'split_grid', 'speed_mps', 'heading_deg', 'corridor_m', 'search_pitch_nadir', 'camera_hfov_deg', 'camera_vfov_deg', 'lost_timeout_s', 'approach_speed', 'delivery_wait_s', 'delivery_speed', 'delivery_altitude_m', 'airborne_wait_s', 'rtl_speed'],
+    options: ['altitude_m', 'spacing_m', 'split_grid', 'speed_mps', 'lane_align', 'heading_deg', 'corridor_m', 'search_pitch_nadir', 'camera_hfov_deg', 'camera_vfov_deg', 'lost_timeout_s', 'approach_speed', 'delivery_wait_s', 'delivery_speed', 'delivery_altitude_m', 'airborne_wait_s', 'rtl_speed'],
     requires: [...VISION_REQ, GNSS_REQ],
     does: ['No Generate step: set the area, accept the conditions and choose each aircraft\'s role — it plans and assigns by itself.',
       'Search drones share the area, camera straight down and sweeping sideways, and geotag every person beside their lanes (as mission 3).',
@@ -128,7 +135,7 @@ export const MISSIONS = [
     summary: 'Every drone its own job, from its own sensors: search lanes, geotag, drop a package at each person, orbit, or deliver to the others\' geotags.',
     // Planned as a custom mission with per-aircraft features (planner, 2026-11-02).
     features: { camera: true, payload: false, type: 'coverage', detect: true, geotag: true, orbit: false, drop: false, resume: true, finish: 'RTL', emergency: 'RTL' },
-    options: ['altitude_m', 'spacing_m', 'split_grid', 'speed_mps', 'heading_deg', 'corridor_m', 'search_pitch_nadir', 'camera_hfov_deg', 'camera_vfov_deg', 'lost_timeout_s', 'approach_speed', 'orbit_radius_m', 'orbit_laps', 'orbit_speed', 'delivery_wait_s', 'delivery_speed', 'delivery_altitude_m', 'airborne_wait_s', 'rtl_speed'],
+    options: ['altitude_m', 'spacing_m', 'split_grid', 'speed_mps', 'lane_align', 'heading_deg', 'corridor_m', 'search_pitch_nadir', 'camera_hfov_deg', 'camera_vfov_deg', 'lost_timeout_s', 'approach_speed', 'orbit_radius_m', 'orbit_laps', 'orbit_speed', 'delivery_wait_s', 'delivery_speed', 'delivery_altitude_m', 'airborne_wait_s', 'rtl_speed'],
     requires: [GNSS_REQ],
     does: ['Set each drone\'s job in the table: Search (its own band of lanes), Camera (switch off if removed — then lanes only), Geotag each person, Drop a package over each person it geotags (while packages last), Orbit each person, or Deliver (no lanes: flies to the others\' geotags and drops).',
       'The table starts from what each drone reports (camera, payload servos); a drone with no job stays on the ground.',
@@ -137,7 +144,7 @@ export const MISSIONS = [
     limits: ['Drops need a payload servo on that drone and a confirmed load at upload.', 'Geotag accuracy depends on GNSS quality and flat ground.',
       'Delivery drones need at least one drone that searches and geotags.'] },
   { id: 'swarm_coverage', n: 5, title: 'Swarm coverage', ic: 'mesh', summary: 'Every aircraft flies its share of the area. No detection.',
-    options: ['altitude_m', 'spacing_m', 'split_grid', 'speed_mps', 'heading_deg', 'corridor_m', 'rtl_speed'],
+    options: ['altitude_m', 'spacing_m', 'split_grid', 'speed_mps', 'lane_align', 'heading_deg', 'corridor_m', 'rtl_speed'],
     requires: [],
     does: ['Splits the area into one contiguous band of lanes per aircraft.', 'Flies the lanes, returns to launch, lands.'],
     limits: ['No camera use.'] },
@@ -145,10 +152,16 @@ export const MISSIONS = [
 const MCOLOR = ['#4f8df7', '#9b6cf6', '#ec5fa0', '#f0a12c', '#16a596', '#f2556b', '#22b07d'];
 const PAYLOAD_REQ = ['flight', 'Flight allowed and overhead drop envelope verified in the aircraft profile', d => !!d.data?.flight_enabled, d => d.data?.flight_enabled ? 'yes' : 'no'];
 
+/** Hardware a mission cannot do without ('camera payload swarm'); Settings -> Hardware hides the missions it cannot fly. */
+export function needsOf(m) {
+  const need = m.record?.xml ? studioNeeds(m.record.xml) : {};
+  return [(m.requires || []).some(r => VISION_REQ.includes(r)) || need.camera ? 'camera' : '', m.payloadChoice || m.delivers || m.features?.drop || need.payload ? 'payload' : '', m.roleChoice ? 'swarm' : ''].filter(Boolean).join(' ') || null;
+}
+
 /** Parameters a custom mission uses, from its features (same catalogue as the built-ins). */
 export function optionsFor(f) {
   const o = ['altitude_m'];
-  if (f.type === 'watch') o.push('transit_mps', 'search_time_s', 'scan_rate_dps'); else o.push('spacing_m', 'split_grid', 'speed_mps', 'heading_deg', 'corridor_m');
+  if (f.type === 'watch') o.push('transit_mps', 'search_time_s', 'scan_rate_dps'); else o.push('spacing_m', 'split_grid', 'speed_mps', 'lane_align', 'heading_deg', 'corridor_m');
   if (f.detect) o.push(...(f.geotag ? ['search_pitch_nadir', 'camera_hfov_deg', 'camera_vfov_deg'] : ['search_pitch_deg']), 'lost_timeout_s');
   if (f.type === 'track') o.push('track_duration_s', 'track_distance_m', 'track_record', 'track_wait_s');
   if (f.geotag) o.push('approach_speed');
@@ -157,8 +170,26 @@ export function optionsFor(f) {
   return o;
 }
 export { O as OPTION_CATALOGUE };
-// Also used by GUI 3's Plan page (frontend/gui3), which loads this module at run time.
-export { customMission, SELECTS, LOCAL_RADII, COMMON_REQ, PAYLOAD_REQ, MCOLOR };
+
+/** Mission descriptor for a BT Studio tree (2026-12-04; same shape as MISSIONS entries). Its blocks
+ *  (Search my lanes, Watch my station, ...) are filled in for each drone by the planner (template 'studio'). */
+function studioMission(rec) {
+  const x = rec.xml || '', lanes = /<SearchMyLanes\b/.test(x), watch = /<WatchMyStation\b/.test(x), need = studioNeeds(x);
+  const deliver = /<AcquireTarget\b/.test(x);
+  return { id: rec.id, n: 'BT', studio: true, record: rec, title: rec.name, ic: 'tree', features: null,
+    summary: rec.safe ? `Behaviour tree${lanes ? ' · search lanes' : watch ? ' · watch station' : ''}${deliver ? ' · delivers' : ''}${need.payload ? ' · drops packages' : ''} · safety shell intact`
+      : `Draft · ${rec.problems} problem(s): fix it in the studio before flying`,
+    options: ['altitude_m', ...(watch ? ['split_grid', 'corridor_m'] : lanes ? ['spacing_m', 'split_grid', 'speed_mps', 'lane_align', 'heading_deg', 'corridor_m'] : []),
+      ...(need.camera && lanes ? ['search_pitch_nadir', 'camera_hfov_deg', 'camera_vfov_deg'] : []), 'delivery_altitude_m'],
+    requires: [...(need.camera ? VISION_REQ : []), ...(need.gnss ? [GNSS_REQ] : []), ...(need.payload ? [PAYLOAD_REQ] : [])],
+    does: ['Your own behaviour tree from the studio. AERIXIS checks its safety shell here and every drone checks it again on upload.',
+      ...(lanes ? ['Each drone whose tree has "Search my lanes" flies its own share of the area (planned lanes; separation gates in a fleet).'] : []),
+      ...(watch ? ['Each drone whose tree has "Watch my station" flies to its planned station inside the area and watches.'] : []),
+      ...(deliver ? ['Drones with AcquireTarget fly to geotagged people nobody has served yet (any drone\'s geotag) and drop a package.'] : []),
+      'Take-off height: the plan altitude for drones that search, the delivery layer (plan altitude + 5 m, or the value set below) for the others.'],
+    limits: ['AERIXIS checks the safety shell, every node setting and every planned leg. What the mission body does is your design: try it in Simulation first.',
+      ...(need.camera ? ['Only people inside the KML area count when the tree uses "Search area filter".'] : [])] };
+}
 
 /** Mission descriptor for a saved custom mission (same shape as MISSIONS entries). */
 function customMission(rec) {
@@ -198,14 +229,18 @@ export const page = {
       this.renderList();
       const id = store.missionType, rec = customById(id);
       // A deleted mission falls back to the default; changed features need new options and a new plan.
-      if (isCustom(id) && !rec) this.pick('human_geotag_resume', true);
+      if ((isCustom(id) && !rec) || (isStudio(id) && !treeById(id))) this.pick('human_geotag_resume', true);
       else if (isCustom(id) && this.shownFeatures !== JSON.stringify(rec.features)) this.pick(id, true);
       else this.renderTerms();
     });
     this.terms = h('div', { class: 'terms' });
     this.accept = h('input', { type: 'checkbox', onchange: () => { this.updateButtons(); this.autoPlan(); } });
-    this.missionCard = card({ title: 'Mission', sub: 'built-in or your own · last choice is remembered', ic: 'grid', accent: 'violet',
-      right: h('button', { class: 'btn sm primary', onclick: () => this.build({}) }, h('span', { html: icon('plus') }), 'New mission') }, this.list);
+    this.missionCard = card({ title: 'Mission', sub: 'last choice is remembered', ic: 'grid', accent: 'violet' },
+      h('div', { class: 'row', style: { gap: '6px', marginBottom: '6px' } },
+        // BT Studio (2026-12-03): a fully custom mission from the drone's behaviour-tree nodes.
+        h('button', { class: 'btn sm', title: 'Build your own mission node by node: actions, conditions, decorators and controls. The safety shell stays locked.',
+          onclick: () => openStudio({ onUse: id => this.useTree(id) }) }, h('span', { html: icon('tree') }), 'Build with behaviour tree'),
+        h('button', { class: 'btn sm primary', onclick: () => this.build({}) }, h('span', { html: icon('plus') }), 'New mission')), this.list);
     this.termsCard = card({ title: 'Conditions', ic: 'shield', accent: 'amber', right: this.termsBadge = badge('—') }, this.terms);
     // area
     this.fileInput = h('input', { type: 'file', accept: '.kml', style: { display: 'none' }, onchange: e => this.loadFile(e.target.files[0]) });
@@ -265,9 +300,12 @@ export const page = {
       h('div', { class: 'grid', style: { alignContent: 'start' } }, this.missionCard, this.termsCard),
       h('div', { class: 'grid', style: { alignContent: 'start' } }, this.areaCard, this.optCard)));
     this.map = createMap(this.mapBox);
+    this.autoZoom = autoZoom(this.map, this.mapBox);
     this.setupDrawing();
     loadCatalog();
-    this.pick(MISSIONS.some(m => m.id === store.missionType) || isCustom(store.missionType) ? store.missionType : 'human_geotag_resume', true);
+    this.pick(MISSIONS.some(m => m.id === store.missionType) || isCustom(store.missionType) || isStudio(store.missionType) ? store.missionType : 'human_geotag_resume', true);
+    // A set-up without a camera (Settings -> Hardware) starts with a mission it can fly; an existing plan is left alone.
+    features.on(() => { if (!store.plan && String(needsOf(this.mission()) || '').split(' ').some(n => n && !features.has(n))) this.pick('swarm_coverage', true); });
   },
   shown() { this.map?.resize(); this.renderFleet(); this.renderOrbit(); },
   /** Put a plan from the AI planner into this form (mission, parameters, roles, emergency). The
@@ -283,7 +321,7 @@ export const page = {
         delivery_drones: !!p.delivery_drones, notes: 'Planned with the offline AI planner' });
       id = rec.id;
     }
-    if (!(MISSIONS.some(m => m.id === id) || isCustom(id))) throw new Error(`Unknown mission ${id}`);
+    if (!(MISSIONS.some(m => m.id === id) || isCustom(id) || isStudio(id))) throw new Error(`Unknown mission ${id}`);
     this.pick(id, true);
     for (const [name, value] of Object.entries(p.params || {})) {
       const spec = O[name]; if (!spec) continue;
@@ -299,6 +337,11 @@ export const page = {
     this.termsCard.scrollIntoView({ behavior: 'smooth', block: 'center' });
   },
   mission() {
+    if (isStudio(store.missionType)) {
+      const rec = treeById(store.missionType);
+      if (rec) return studioMission(rec);
+      return { id: store.missionType, n: 'BT', studio: true, title: 'Behaviour tree (loading…)', options: ['altitude_m'], requires: [], does: [], limits: [], features: null };
+    }
     if (isCustom(store.missionType)) {
       const rec = customById(store.missionType);
       if (rec) return customMission(rec);
@@ -309,7 +352,7 @@ export const page = {
   },
   renderList() {
     const id = store.missionType;
-    const row = (m, color, acts) => h('div', { class: `mrow ${m.id === id ? 'selected' : ''}`, 'data-mission': m.id, style: { '--m': color } },
+    const row = (m, color, acts) => h('div', { class: `mrow ${m.id === id ? 'selected' : ''}`, 'data-mission': m.id, 'data-needs': needsOf(m), style: { '--m': color } },
       h('button', { class: 'mpick', onclick: () => this.pick(m.id) }, h('span', { class: 'n' }, m.n), h('span', {}, h('b', {}, m.title), h('small', {}, m.summary))),
       h('div', { class: 'acts' }, ...acts));
     const act = (ic, title, fn, cls = '') => h('button', { class: `icon-btn sm ${cls}`, title, 'aria-label': title, html: icon(ic), onclick: e => { e.stopPropagation(); fn(); } });
@@ -322,7 +365,12 @@ export const page = {
         act('code', 'Edit', () => this.build({ record: rec })),
         act('file', 'Edit a copy', () => this.build({ record: rec, copy: true })),
         act('stop', 'Delete', () => this.remove(rec), 'del')]))
-        : [h('p', { class: 'faint', style: { margin: '2px 4px', fontSize: '12px' } }, catalog.error ? `Saved missions unavailable: ${catalog.error}` : 'None yet — press "New mission" or edit a copy of a built-in one.')])]);
+        : [h('p', { class: 'faint', style: { margin: '2px 4px', fontSize: '12px' } }, catalog.error ? `Saved missions unavailable: ${catalog.error}` : 'None yet — press "New mission" or edit a copy of a built-in one.')]),
+      // BT Studio trees (2026-12-04): built node by node; the planner fills in each drone's blocks.
+      h('div', { class: 'kicker', style: { marginTop: '8px' } }, `My behaviour trees · built in the studio (${catalog.trees.length})`),
+      ...(catalog.trees.length ? catalog.trees.map((rec, i) => row(studioMission(rec), ['#8b5cf6', '#ec4899', '#14b8a6', '#f59e0b'][i % 4], [
+        act('code', 'Open in the studio', () => openStudio({ open: rec, onUse: id => this.useTree(id) }))]))
+        : [h('p', { class: 'faint', style: { margin: '2px 4px', fontSize: '12px' } }, 'None yet — press "Build with behaviour tree".')])]);
   },
   build(arg) {
     const values = {};
@@ -347,6 +395,14 @@ export const page = {
     const cur = emergencyAction();
     fill(this.emBox, ['RTL', 'LAND'].map(a => h('button', { class: cur === a ? 'active' : '', onclick: () => { setEmergencyAction(a); this.renderEmergency(); this.renderTerms(); } },
       a === 'RTL' ? 'Return to launch' : 'Land in place')));
+  },
+  /** "Fly this tree" in the studio: reload the saved trees, then choose it as the mission. */
+  async useTree(id) {
+    await loadMissions().catch(() => {});
+    if (!treeById(id)) return toast('Behaviour tree', 'The tree was not found on this GCS.', 'bad');
+    this.pick(id, true);
+    this.missionCard.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    toast('Behaviour tree chosen', `"${treeById(id).name}": load or draw the area, accept the conditions, then Generate & assign trees.`, 'ok', 8000);
   },
   pick(id, silent) {
     const changed = store.missionType !== id;
@@ -412,7 +468,7 @@ export const page = {
         h('li', {}, 'A geofence and RC/manual override must be configured on the flight controller.'),
         store.fleet.length > 1 ? h('li', {}, 'Fleet: launch points at least 15 m apart. A swarm aircraft stops its search and returns if another comes closer than 10 m plus GNSS uncertainty.') : null,
         h('li', {}, `Low battery, lost position or an unhealthy vehicle aborts the mission: ${emergencyAction() === 'LAND' ? 'land in place (operator setting)' : 'return to launch and land'}.`)),
-      h('label', { class: 'accept' }, this.accept, h('span', {}, `I have read the conditions of ${m.custom ? `"${m.title}"` : `mission ${m.n}`} and the area is clear for flight.`))]);
+      h('label', { class: 'accept' }, this.accept, h('span', {}, `I have read the conditions of ${m.custom || m.studio ? `"${m.title}"` : `mission ${m.n}`} and the area is clear for flight.`))]);
     this.updateButtons();
   },
   updateButtons() {
@@ -427,6 +483,11 @@ export const page = {
     return drones.map(d => d.drone_id).filter(id => chosen.includes(id));
   },
   /** Camera field of view for this drone's search sweep: the manual value, else its report. */
+  /** Where the drone is now (2026-12-12): its route starts at the lane end nearest to it. */
+  homeEntry(d) {
+    const g = rescueOf(d)?.gps;
+    return g && isFinite(g.latitude) && isFinite(g.longitude) && (g.latitude || g.longitude) ? { home: { latitude: +g.latitude, longitude: +g.longitude } } : {};
+  },
   cameraEntry(d) {
     const val = name => +([...this.optionBox.querySelectorAll('input')].find(i => i.dataset.key === name)?.value || 0);
     const cam = cameraOf(d), hfov = val('camera_hfov_deg') || cam?.hfov, vfov = val('camera_vfov_deg') || cam?.vfov;
@@ -446,6 +507,28 @@ export const page = {
   /** Delivery drones that report no payload servo (cannot deliver anything). */
   emptyDeliverers(roles) {
     return store.fleet.filter(d => roles[d.drone_id] === 'delivery' && payloadOf(d) && !payloadOf(d).capacity).map(d => d.label);
+  },
+  /** Mission 4 (2026-12-06, user): which drones carry packages. Without: search, geotag and help only (no drop or
+   *  delivery steps in its tree, nothing to load at upload). Default: drones that report a payload servo carry. */
+  payloadDrones(drones = store.fleet.filter(isFresh)) {
+    const saved = prefs.get('payloadDrones', {}) || {};
+    return Object.fromEntries(drones.map(d => [d.drone_id, saved[d.drone_id] ?? !(payloadOf(d) && !payloadOf(d).capacity)]));
+  },
+  renderPayload(drones) {
+    const carry = this.payloadDrones(drones);
+    const n = Object.values(carry).filter(Boolean).length;
+    fill(this.orbitBox, [
+      h('div', { class: 'kicker' }, 'Which drones carry packages'),
+      h('div', { class: 'orbit-list' }, ...drones.map(d => {
+        const on = carry[d.drone_id], pay = payloadOf(d), noServo = pay && !pay.capacity;
+        return h('button', { class: `orbit-chip role-chip ${on ? 'on delivery' : 'search'}`,
+          title: noServo ? 'This drone reports no payload servo: it can only search.' : 'Click to switch: carries packages (geotag + drop + deliver) or search only',
+          onclick: () => { if (noServo && !on) return toast(`${d.label} has no payload servo`, 'Set one on its control panel to carry packages.', 'warn');
+            prefs.set('payloadDrones', { ...(prefs.get('payloadDrones', {}) || {}), [d.drone_id]: !on }); this.renderOrbit(); this.autoPlan(); } },
+          h('span', { html: icon(on ? 'gift' : 'pin') }), `${d.label} · ${on ? `Packages${pay?.capacity ? ' (' + pay.capacity + ')' : ''}` : 'Search only'}`);
+      })),
+      h('small', { class: 'faint' }, n ? `${n} drone${n === 1 ? '' : 's'} carr${n === 1 ? 'ies' : 'y'} packages; the others search, geotag and help only. Click a drone to switch.`
+        : 'No drone carries packages: everyone searches and geotags (no drops).')]);
   },
   renderRoles(drones) {
     const roles = this.droneRoles(drones);
@@ -523,9 +606,11 @@ export const page = {
   renderOrbit() {
     if (!this.orbitBox) return;
     const m = this.mission(), drones = store.fleet.filter(isFresh);
-    this.orbitBox.style.display = m.orbitChoice || m.roleChoice || m.perDrone ? '' : 'none';
+    this.orbitBox.style.display = m.orbitChoice || m.roleChoice || m.perDrone || m.studio || (m.payloadChoice && drones.length) ? '' : 'none';
+    if (m.studio) return this.renderStudioTrees(drones);
     if (m.perDrone) return this.renderTasks(drones);
     if (m.roleChoice) return this.renderRoles(drones);
+    if (m.payloadChoice) return this.renderPayload(drones);
     if (!m.orbitChoice) return;
     const chosen = this.orbitDrones(drones);
     fill(this.orbitBox, [
@@ -539,6 +624,22 @@ export const page = {
             } }), h('span', { html: icon('orbit') }), d.label)))
         : h('p', { class: 'faint', style: { margin: '2px 0 0', fontSize: '12px' } }, drones.length ? `${drones[0].label} geotags and orbits each person.` : 'Connect an aircraft first.'),
       drones.length > 1 ? h('small', { class: 'faint' }, chosen.length ? `${chosen.length} of ${drones.length} orbit; the others geotag and keep searching.` : 'None chosen yet: tick at least one.') : null]);
+  },
+  /** Studio missions: which saved tree each aircraft flies (default: the chosen tree), or none. */
+  studioTrees(drones = store.fleet.filter(isFresh)) {
+    const chosen = prefs.get('studioTrees', {}) || {}, out = {};
+    for (const d of drones) { const v = chosen[d.drone_id]; out[d.drone_id] = v === 'ground' ? 'ground' : treeById(v)?.safe ? v : this.mission().id; }
+    return out;
+  },
+  renderStudioTrees(drones) {
+    const m = this.mission(), map = this.studioTrees(drones), safe = catalog.trees.filter(t => t.safe);
+    fill(this.orbitBox, [h('div', { class: 'kicker' }, 'Tree for each aircraft'),
+      drones.length ? h('div', { class: 'studio-trees' }, ...drones.flatMap(d => [h('b', {}, d.label),
+        h('select', { onchange: e => { const all = { ...(prefs.get('studioTrees', {}) || {}) }; all[d.drone_id] = e.target.value; prefs.set('studioTrees', all); this.renderOrbit(); } },
+          ...safe.map(t => h('option', { value: t.id, selected: map[d.drone_id] === t.id }, t.id === m.id ? `${t.name} (this mission)` : t.name)),
+          h('option', { value: 'ground', selected: map[d.drone_id] === 'ground' }, 'Stays on the ground'))]))
+        : h('p', { class: 'faint', style: { margin: '2px 0 0', fontSize: '12px' } }, 'Connect an aircraft first.'),
+      h('small', { class: 'faint' }, 'Drones whose tree has "Search my lanes" share the area; the others get no lanes and fly at the delivery layer.')]);
   },
   askOrbit() {
     this.renderOrbit(); this.orbitBox.classList.add('ask');
@@ -684,15 +785,18 @@ export const page = {
     // Mission 8: each drone's own job; a drone with no job stays on the ground.
     const tasks = m.perDrone ? this.droneTasks(drones) : null;
     if (tasks && !preview && this.tasksValid(tasks)) { this.askOrbit(); return toast('Set the drones\' jobs', this.tasksValid(tasks), 'warn', 9000); }
-    const flying = tasks ? drones.filter(d => this.taskEntry(tasks[d.drone_id])) : drones;
+    const studioTrees = m.studio ? this.studioTrees(drones) : null;
+    if (m.studio && !m.record?.safe) return toast('Fix the tree first', `"${m.title}" still has problems: open it in the studio.`, 'warn', 9000);
+    const flying = tasks ? drones.filter(d => this.taskEntry(tasks[d.drone_id])) : studioTrees ? drones.filter(d => studioTrees[d.drone_id] !== 'ground') : drones;
     if (!flying.length) return toast('No drone has a job', 'Tick Search or Deliver for at least one drone.', 'warn');
-    const request = { mission_id: crypto.randomUUID().replaceAll('-', ''), template: m.custom || m.features ? 'custom' : m.id, ...(this.localArea ? { local_area: this.localArea } : { kml: this.kmlText }), payload_confirmation: 'operator',
+    const request = { mission_id: crypto.randomUUID().replaceAll('-', ''), template: m.studio ? 'studio' : m.custom || m.features ? 'custom' : m.id, ...(this.localArea ? { local_area: this.localArea } : { kml: this.kmlText }), payload_confirmation: 'operator',
       emergency_action: emergencyAction(), ...(m.custom || m.features ? { features: m.features } : {}),
+      ...(studioTrees ? { studio: { default: m.id, trees: Object.fromEntries(flying.map(d => [d.drone_id, studioTrees[d.drone_id]])) } } : {}),
       fleet: flying.map(d => ({ drone_id: d.drone_id, endurance_s: (+this.inputs['endurance.' + d.drone_id]?.value || 20) * 60, reserve_fraction: .25, coverage: true,
         ...(orbiters?.includes(d.drone_id) ? { features: m.orbitFeatures } : {}),
-        ...(roles ? { role: roles[d.drone_id] } : {}), ...(tasks ? this.taskEntry(tasks[d.drone_id]) : {}), ...this.cameraEntry(d) })) };
+        ...(roles ? { role: roles[d.drone_id] } : {}), ...this.homeEntry(d), ...(m.payloadChoice && !this.payloadDrones(drones)[d.drone_id] ? { payload: false } : {}), ...(tasks ? this.taskEntry(tasks[d.drone_id]) : {}), ...this.cameraEntry(d) })) };
     for (const input of this.optionBox.querySelectorAll('input, select')) {
-      const v = +input.value, min = input.tagName === 'SELECT' ? 0 : +input.min, max = input.tagName === 'SELECT' ? 1 : +input.max;
+      const v = +input.value, min = input.tagName === 'SELECT' ? 0 : +input.min, max = input.tagName === 'SELECT' ? input.options.length - 1 : +input.max;
       if (!isFinite(v) || v < min || v > max) return toast('Parameter out of range', `${input.closest('label').firstChild.textContent}: ${min} … ${max}`, 'bad');
       request[input.dataset.key] = v;
     }
@@ -715,8 +819,8 @@ export const page = {
       if (preview) { fill(this.result, [h('div', { class: 'faint', style: { marginTop: '10px', fontSize: '12px' } }, 'Search area loaded — this boundary is also the geofence (a drone that leaves it lands or returns). No lanes yet: choose the mission and which drones search, accept the conditions (or use the AERIXIS Copilot) — the lanes are then drawn, one band per search drone.')]); return; }
       if (!plan.complete) { fill(this.result, [hint(plan.reason, 'warn')]); toast('Plan needs attention', plan.reason, 'warn', 9000); return; }
       // usesCamera: Simulation opens the drone camera window when such a mission starts.
-      const usesCamera = m.custom ? !!m.features?.detect : (m.requires || []).length > 0 && m.id !== 'swarm_coverage';
-      for (const b of plan.bundles) store.assigned.set(b.drone_id, { xml: plan.xml[b.drone_id], bundle: b, label: `${m.custom ? '' : 'M' + m.n + ' '}${m.title}${orbiters?.includes(b.drone_id) ? ' (orbits)' : ''}${roles ? (roles[b.drone_id] === 'delivery' ? ' (delivery)' : ' (search)') : ''}${tasks ? ` (${Object.entries(tasks[b.drone_id] || {}).filter(([k, v]) => v === true && ['search', 'geotag', 'drop', 'orbit', 'deliver'].includes(k)).map(([k]) => k).join('+')})` : ''} · ${this.kmlName}`, source: 'plan', template: plan.template, usesCamera, emergency_action: plan.emergency_action || emergencyAction() });
+      const usesCamera = m.studio ? Object.values(plan.studio?.uses_camera || {}).some(Boolean) : m.custom ? !!m.features?.detect : (m.requires || []).length > 0 && m.id !== 'swarm_coverage';
+      for (const b of plan.bundles) store.assigned.set(b.drone_id, { xml: plan.xml[b.drone_id], bundle: b, label: `${m.studio ? 'BT ' + (plan.studio?.trees?.[b.drone_id] || m.title) : (m.custom ? '' : 'M' + m.n + ' ') + m.title}${orbiters?.includes(b.drone_id) ? ' (orbits)' : ''}${roles ? (roles[b.drone_id] === 'delivery' ? ' (delivery)' : ' (search)') : ''}${m.payloadChoice && this.payloadDrones(drones)[b.drone_id] === false ? ' (search only)' : ''}${tasks ? ` (${Object.entries(tasks[b.drone_id] || {}).filter(([k, v]) => v === true && ['search', 'geotag', 'drop', 'orbit', 'deliver'].includes(k)).map(([k]) => k).join('+')})` : ''} · ${this.kmlName}`, source: 'plan', template: plan.template, usesCamera, emergency_action: plan.emergency_action || emergencyAction() });
       store.saveAssigned();
       const rows = await Promise.all(plan.bundles.map(async b => {
         const xml = plan.xml[b.drone_id], frames = await radioFrames({ xml, route_bundle: b });
@@ -740,7 +844,7 @@ export const page = {
   leaveWarnings(s) {
     const out = [];
     if (!this.kmlText) out.push('No KML search area loaded.');
-    if (!this.accept.checked) out.push(`Conditions of ${this.mission().custom ? `"${this.mission().title}"` : `mission ${this.mission().n}`} not accepted.`);
+    if (!this.accept.checked) out.push(`Conditions of ${this.mission().custom || this.mission().studio ? `"${this.mission().title}"` : `mission ${this.mission().n}`} not accepted.`);
     if (!this.done) out.push('Trees have not been generated and assigned for this mission.');
     // Requirement rows beyond the two already covered above (KML, aircraft count).
     for (const r of this.requirements().slice(2).filter(r => !r[1])) out.push(`${r[0]}: ${r[2]}`);
@@ -756,10 +860,13 @@ export const page = {
     if (key !== this.payloadKey) { this.payloadKey = key; this.renderOrbit(); }
     // Drone icons on this map too (2026-11-19: only Live had them), so the area is drawn where the drones
     // are. Their first GPS fix centres the map on them once - not over a loaded area or while drawing.
-    const pts = this.map?.showDrones(s.fleet.map((d, index) => { const r = rescueOf(d) || {};
+    this.map?.showDrones(s.fleet.map((d, index) => { const r = rescueOf(d) || {};
       return { id: d.drone_id, label: d.label, index, latlon: r.gps ? [r.gps.latitude, r.gps.longitude] : null,
-        yawDeg: (r.vehicle?.yaw || 0) * 180 / Math.PI, alt: r.vehicle?.position?.[2], stale: !isFresh(d) }; })) || [];
-    if (pts.length && !this.droneCentred && !this.kmlText && !this.drawer?.active) this.droneCentred = this.map.showAllDrones();
+        yawDeg: (r.vehicle?.yaw || 0) * 180 / Math.PI, alt: r.vehicle?.position?.[2], stale: !isFresh(d) }; }));
+    // Auto zoom (2026-12-13): to each drone's first GPS position, else to this laptop's location - not over a
+    // loaded area or while drawing (mapview.js autoZoom).
+    this.autoZoom?.(s.fleet.map(d => { const g = rescueOf(d)?.gps; return { id: d.drone_id, latlon: g ? [g.latitude, g.longitude] : null }; }),
+      { hold: !!this.kmlText || !!this.drawer?.active });
     const fix = s.fleet.filter(isFresh).map(d => { const g = gnss(d), r = rescueOf(d) || {};
       return r.gps ? `${d.label}: on the map · ${g.text}` : `${d.label}: no GPS position yet (${g.text}) - shown once it has a fix`; }).join(' · ');
     if (this.fixNote && this.fixNote.textContent !== fix) this.fixNote.textContent = fix;

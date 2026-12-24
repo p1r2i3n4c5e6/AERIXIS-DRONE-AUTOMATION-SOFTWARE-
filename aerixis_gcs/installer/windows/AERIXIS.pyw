@@ -47,10 +47,17 @@ def start_server():
     if (LOCAL / 'llm').is_dir():
         env['AERIXIS_LLM_DIR'] = str(LOCAL / 'llm')
     python = ROOT / 'python' / 'pythonw.exe'
-    log = open(LOCAL / 'gcs.log', 'a')
+    path = LOCAL / 'gcs.log'
+    try:                                                      # one old log is kept, so the file cannot grow for ever
+        if path.stat().st_size > 5_000_000:
+            os.replace(path, LOCAL / 'gcs.log.1')
+    except OSError:
+        pass
+    log = open(path, 'a', encoding='utf-8')
     flags = getattr(subprocess, 'DETACHED_PROCESS', 0) | getattr(subprocess, 'CREATE_NO_WINDOW', 0) | \
         getattr(subprocess, 'CREATE_NEW_PROCESS_GROUP', 0)
-    SERVER = subprocess.Popen([str(python), str(ROOT / 'gcs' / 'backend' / 'server.py'), '--web-host', '127.0.0.1', '--web-port', str(PORT),
+    # -X utf8: Windows reads text files in its old code page otherwise, and a name in Hindi or a "°" breaks a page.
+    SERVER = subprocess.Popen([str(python), '-X', 'utf8', '-u', str(ROOT / 'gcs' / 'backend' / 'server.py'), '--web-host', '127.0.0.1', '--web-port', str(PORT),
                       '--gateway-host', '127.0.0.1', '--gateway-port', '14550', '--listen-host', '0.0.0.0',
                       '--listen-port', '14551', '--diagnostics-port', '14552'],
                      cwd=str(ROOT / 'gcs' / 'backend'), env=env, stdout=log, stderr=subprocess.STDOUT, creationflags=flags, close_fds=True)

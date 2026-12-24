@@ -1,4 +1,4 @@
-"""Field camera window controller (2026-11-19): the GUI's "Camera window" button starts tools/camera_window.sh
+"""Field camera window controller (2026-11-19): the GUI's "Camera window" button starts backend/camera_window.sh
 on this laptop. One window at a time, a plain rtsp:// address only, no display = refused, close really stops it."""
 import os
 import sys
@@ -7,8 +7,8 @@ import time
 import unittest
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'backend'))
-from field_camera import FieldCamera  # noqa: E402
+sys.path[:0] = [str(Path(__file__).resolve().parents[1] / d) for d in ('backend', 'as2_link')]
+from field_camera import SCRIPT, FieldCamera, player  # noqa: E402
 
 
 class FieldCameraTests(unittest.TestCase):
@@ -62,6 +62,33 @@ class FieldCameraTests(unittest.TestCase):
         self.cam.open()
         time.sleep(0.5)
         self.assertFalse(self.cam.status()['running'])
+
+    # Windows, and Linux without GStreamer (2026-12-24): the window came from a script that no package had, and that needs bash.
+    def test_the_script_is_part_of_the_program(self):
+        self.assertTrue(SCRIPT.is_file() and SCRIPT.parent.name == 'backend', 'tools/ is left out of every package')
+
+    def test_windows_uses_an_installed_player_over_tcp(self):
+        vlc = Path(self.tmp.name) / 'VideoLAN' / 'VLC' / 'vlc.exe'
+        env = {'PROGRAMFILES': self.tmp.name, 'PATH': self.tmp.name, 'LOCALAPPDATA': self.tmp.name}
+        cam = FieldCamera(env=env, windows=True)
+        with self.assertRaisesRegex(RuntimeError, 'Install VLC'):
+            cam.open()
+        vlc.parent.mkdir(parents=True)
+        vlc.write_text('#!/bin/bash\necho "$@" > "$(dirname "$0")/args"\nexec sleep 30\n')
+        vlc.chmod(0o755)
+        env['PATH'] = os.environ['PATH']
+        self.assertEqual(cam.open('rtsp://192.168.43.1:8554/main.264'), 'opened')
+        time.sleep(0.3)
+        args = (vlc.parent / 'args').read_text()
+        self.assertIn('--rtsp-tcp', args); self.assertTrue(args.strip().endswith('rtsp://192.168.43.1:8554/main.264'))
+        self.assertEqual(cam.close(), 'closed'); self.assertFalse(cam.status()['running'])
+
+    def test_every_player_gets_the_address_last(self):
+        for name in ('vlc', 'mpv', 'ffplay'):
+            folder = Path(self.tmp.name) / name; folder.mkdir()
+            (folder / name).write_text('#!/bin/sh\n'); (folder / name).chmod(0o755)
+            command = player('rtsp://192.168.144.25:8554/main.264', {'PATH': str(folder)}, windows=False)
+            self.assertEqual((Path(command[0]).name, command[-1]), (name, 'rtsp://192.168.144.25:8554/main.264'))
 
 
 if __name__ == '__main__':

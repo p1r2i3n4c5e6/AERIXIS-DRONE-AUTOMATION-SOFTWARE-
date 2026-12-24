@@ -36,7 +36,7 @@ checkout and Gazebo Harmonic:
 Stop an existing PX4 SITL instance using the same instance number before starting.
 
 ```bash
-cd /home/prince/aerixis_gcs/simulation/rescue_arena_300
+cd $HOME/aerixis_gcs/simulation/rescue_arena_300
 bash launch_px4.sh
 ```
 
@@ -48,7 +48,7 @@ files and GCS settings are not modified.
 To use your older PX4 / Garden checkout:
 
 ```bash
-PX4_AUTOPILOT_DIR=/home/prince/px4_sitl/PX4-Autopilot bash launch_px4.sh
+PX4_AUTOPILOT_DIR=$HOME/px4_sitl/PX4-Autopilot bash launch_px4.sh
 ```
 
 For a server without a GUI:
@@ -101,9 +101,9 @@ The included `config/as2_world.yaml` contains the world name and empty drone/obj
 lists, because the environment is already in SDF and PX4 owns the drone:
 
 ```bash
-export GZ_SIM_RESOURCE_PATH="/home/prince/aerixis_gcs/simulation/rescue_arena_300/worlds${GZ_SIM_RESOURCE_PATH:+:$GZ_SIM_RESOURCE_PATH}"
+export GZ_SIM_RESOURCE_PATH="$HOME/aerixis_gcs/simulation/rescue_arena_300/worlds${GZ_SIM_RESOURCE_PATH:+:$GZ_SIM_RESOURCE_PATH}"
 ros2 launch as2_gazebo_assets launch_simulation.py \
-  simulation_config_file:=/home/prince/aerixis_gcs/simulation/rescue_arena_300/config/as2_world.yaml
+  simulation_config_file:=$HOME/aerixis_gcs/simulation/rescue_arena_300/config/as2_world.yaml
 ```
 
 This is an alternative **world-only** launch path. Attach PX4 separately using

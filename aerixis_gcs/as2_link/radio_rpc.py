@@ -21,15 +21,19 @@ MESSAGE_TYPE=42001
 
 class RadioClient:
     STALL_S=1.5   # no new chunk for this long while a reply is incomplete: ask again
+    DRONE_CLOCK_BEHIND_S=600   # a drone clock up to 10 min behind still answers (see radio_codec.Receiver)
     frame_gap=.04 # between request frames; the bridge sets 0.1 on a telemetry radio (its buffer overflows)
     def __init__(self,send):
         self.send=send;self.lock=threading.RLock();self.bus=threading.Lock();self.pending={};self.outcomes=[]
+        self.buses={};self.bus_key=None   # 2026-12-23: one queue per link (bus_key(system)); None = one shared radio
+        self.gap_for=None;self.reply_ms={}   # pause between frames per link; first-reply time per system
         self.current=None   # the last command/upload over the link, for the GCS progress bar (2026-11-19)
     def receive(self,system,frame):
         with self.lock:
             for key,item in list(self.pending.items()):
                 if item['system']!=system:continue
                 item['last_rx']=time.monotonic()      # chunks are arriving (stall detection in request)
+                item.setdefault('first_rx',item['last_rx'])
                 value=item['receiver'].accept(frame)
                 if value and value.get('request_id')==key:
                     item['response']=value;item['event'].set()
@@ -40,9 +44,12 @@ class RadioClient:
             for item in self.pending.values():
                 for transfer in item['receiver'].pending.values():out.append([len(transfer['parts']),transfer['count']])
             return out
-    def _note(self,**values):
-        with self.lock:
-            if self.current is not None:self.current.update(values)
+    def _bus(self,system):
+        key=self.bus_key(system) if self.bus_key else None
+        if key is None:return self.bus
+        with self.lock:return self.buses.setdefault(key,threading.Lock())
+    def _note(self,record,**values):
+        with self.lock:record.update(values)
     def progress(self):
         """The last command or upload sent over the link (2026-11-19): chunks and bytes sent of the total,
         send speed, try number, phase (queued/sending/waiting/done/failed) and reply chunks so far."""
@@ -57,33 +64,35 @@ class RadioClient:
             return out
     def request(self,profile,path,body=None,timeout=25):
         system=int(profile['system_id']);key=profile['token'].encode();identity=uuid.uuid4().hex
-        item=dict(system=system,event=threading.Event(),receiver=Receiver(key,time.time),response=None)
+        item=dict(system=system,event=threading.Event(),receiver=Receiver(key,time.time,behind=self.DRONE_CLOCK_BEHIND_S),response=None)
         request=dict(request_id=identity,drone_id=profile['drone_id'],path=path,body=body)
         frames=encode(request,key,time.time(),ttl=60);encoded=time.monotonic()
         if len(frames)>200:raise ValueError('XML/request too large for this radio profile; reduce mission size')
+        gap=(self.gap_for(system) if self.gap_for else None) or self.frame_gap;record=None
         track=not path.startswith('/api/status')   # uploads and commands show progress; status polls do not
         if track:
-            with self.lock:self.current=dict(path=path.split('?')[0],drone_id=profile['drone_id'],item=item,
+            with self.lock:record=self.current=dict(path=path.split('?')[0],drone_id=profile['drone_id'],item=item,
                 raw_bytes=len(json.dumps(body or {})),bytes=sum(len(f) for f in frames),frames=len(frames),
                 sent=0,sent_bytes=0,attempt=0,phase='queued',started=time.time(),send_s=0.0,finished=None,ok=None)
-        # One in-flight transfer on a shared serial transport; polling cannot interleave uploads.
-        with self.bus:
+        # One in-flight transfer per link; polling cannot interleave uploads. Drones on their own links never wait
+        # for each other (2026-12-23).
+        with self._bus(system):
             with self.lock:self.pending[identity]=item
             try:
                 # The time limit counts from the end of sending: a paced 200-frame upload takes ~20 s on a radio.
-                deadline=time.monotonic()+timeout+len(frames)*self.frame_gap;attempts=0
+                deadline=time.monotonic()+timeout+len(frames)*gap;attempts=0
                 status=path.startswith('/api/status')
                 while True:
                     # Resend the SAME frames (2026-11-19): the relay merges the parts it missed and answers a completed
                     # transfer from its reply cache. A new transfer id made a big upload start from zero on every try:
                     # one lost chunk per try and it never completed. New frames only when these would expire (TTL 60 s).
-                    if attempts and time.monotonic()-encoded+len(frames)*self.frame_gap+5>=60:
+                    if attempts and time.monotonic()-encoded+len(frames)*gap+5>=60:
                         frames=encode(request,key,time.time(),ttl=60);encoded=time.monotonic()   # same request_id
                     sent=time.monotonic();sent_bytes=0
                     for n,frame in enumerate(frames,1):
-                        self.send(system,frame);time.sleep(self.frame_gap);sent_bytes+=len(frame)
-                        if track:self._note(sent=n,sent_bytes=sent_bytes,attempt=attempts+1,phase='sending',send_s=time.monotonic()-sent)
-                    if track:self._note(phase='waiting')   # sent: the drone works on it (an upload is validated)
+                        self.send(system,frame);time.sleep(gap);sent_bytes+=len(frame)
+                        if track:self._note(record,sent=n,sent_bytes=sent_bytes,attempt=attempts+1,phase='sending',send_s=time.monotonic()-sent)
+                    if track:self._note(record,phase='waiting')   # sent: the drone works on it (an upload is validated)
                     attempts+=1
                     # Wait for the reply. Before its first chunk: 6 s plus twice the send time (the onboard
                     # manager may be working). Once chunks flow: resend when they stop for STALL_S with the
@@ -108,11 +117,12 @@ class RadioClient:
                     with self.lock:
                         got=[[len(t['parts']),t['count'],sorted(set(range(t['count']))-set(t['parts']))] for t in item['receiver'].pending.values()]
                         self.outcomes=(self.outcomes+[dict(path=path.split('?')[0],ok=False,chunks=got,t=round(time.time()))])[-20:]
-                    if track:self._note(phase='failed',finished=time.time(),ok=False)
+                    if track:self._note(record,phase='failed',finished=time.time(),ok=False)
                     raise ValueError('Radio acknowledgement timed out; inspect onboard status before retrying')
                 with self.lock:self.outcomes=(self.outcomes+[dict(path=path.split('?')[0],ok=True,t=round(time.time()))])[-20:]
                 response=item['response']
-                if track:self._note(phase='done',finished=time.time(),ok='error' not in response,error=str(response.get('error',''))[:200])
+                if track:self._note(record,phase='done',finished=time.time(),ok='error' not in response,error=str(response.get('error',''))[:200])
+                if attempts==1:self.reply_ms[system]=max(0,round(1000*(item['first_rx']-(sent_end-gap))))   # request sent -> first answer
                 if response.get('drone_id')!=profile['drone_id']:raise ValueError('Radio drone identity mismatch')
                 if 'error' in response:raise ValueError(response['error'])
                 return response['result']
@@ -120,7 +130,7 @@ class RadioClient:
                 with self.lock:self.pending.pop(identity,None)
 
 class RadioRelay:
-    ALLOWED={'/api/status','/api/registry','/api/mission/stage','/api/mission/start','/api/mission/cancel','/api/mission/reconcile','/api/avoidance'}
+    ALLOWED={'/api/status','/api/registry','/api/mission/stage','/api/mission/start','/api/mission/cancel','/api/mission/reconcile','/api/avoidance','/api/tuning'}
     TTL=60   # every sender stamps expires = its clock + 60 s (encode(..., ttl=60))
     def __init__(self,drone_id,key,send,endpoint='http://127.0.0.1:8790',clock_file=None,clock=time.time,log=None):
         parsed=urllib.parse.urlparse(endpoint)

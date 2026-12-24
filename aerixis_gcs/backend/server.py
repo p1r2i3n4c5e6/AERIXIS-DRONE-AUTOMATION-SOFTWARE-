@@ -17,7 +17,11 @@ for _part in ('backend', 'as2_link'):
 
 from fleet import Fleet
 import planner_bridge
+import studio_plan
+import tree_shell
+from tree_store import TreeStore
 import onboard_discovery
+from pairing_discovery import Discovery
 from sim_control import SimControl
 from field_camera import FieldCamera
 import networks
@@ -27,8 +31,13 @@ import llm_planner
 import components
 from mission_store import MissionStore
 from radio_rpc import RadioClient, MESSAGE_TYPE as FLEET_MESSAGE_TYPE
+from gatekeeper import Refused, security_headers
+from lan_door import Server
+from services import Reply, Services, open_folder
+from mesh_relay import MeshRelay, DEFAULT_PORT as MESH_RELAY_PORT
 import glob
 import json
+from concurrent.futures import ThreadPoolExecutor
 import re
 import math
 import os
@@ -38,9 +47,10 @@ import socket
 import subprocess
 import threading
 import time
+import traceback
 from collections import deque
 from datetime import datetime
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 
 # Packaged GCS (2026-11-12): pymavlink (MAVLink v2 subset) and pyserial bundled in AERIXIS_PYLIB.
@@ -57,12 +67,20 @@ FRONTEND = ROOT / 'frontend'
 GUI_PAGES = {'': 'gui1/index.html', 'index.html': 'gui1/index.html', 'gui1': 'gui1/index.html', 'gui1/': 'gui1/index.html',
              'gui2': 'gui2/index.html', 'gui2/': 'gui2/index.html', 'next.html': 'gui2/index.html',
              'gui2/layout.css': 'gui2/layout.css'}
+VERSION = (ROOT / 'VERSION').read_text(encoding='utf-8').strip() if (ROOT / 'VERSION').is_file() else '0.0.0'
 
 
 sim = SimControl()   # PX4 SITL rescue arena (Simulation mode, this laptop only)
 archive = MissionArchive()   # mission_records/{Simulation,Real_Hardware}/Mission_N (mission time + logs)
 planner_ai = LocalPlanner()  # offline chat mission planner (llama.cpp on this laptop's GPU)
 field_camera = FieldCamera()  # drone camera window over an IP radio link (Field mode, this laptop only)
+# Drone-to-drone mesh relay over an IP radio link such as HM30 (2026-12-05): forwards the drones' signed
+# swarm frames between drones that list this GCS as a mesh peer. Off with AERIXIS_MESH_RELAY=0.
+mesh_relay = MeshRelay(port=int(os.environ.get('AERIXIS_MESH_RELAY_PORT', MESH_RELAY_PORT)),
+                       fixed=[a for a in os.environ.get('AERIXIS_MESH_RELAY_PEERS', '').split(',') if a.strip()])
+if os.environ.get('AERIXIS_MESH_RELAY', '1') != '0':
+    mesh_relay.start()
+pairing = None                # Nearby drones: automatic discovery + pairing (pairing_discovery.Discovery, set in main)
 
 
 def start_sim_auto_stop(fleet, period_s=2.0):
@@ -109,25 +127,104 @@ def reopen_field_link(bridge):
         return None
 
 
-def make_handler(bridge, fleet=None, missions=None):
+def connect_found(bridge, fleet, entry, label=None):
+    """Connect one drone from Nearby drones: aircraft list entry (ID, system ID, token from its offer) and, when
+    it was found on an IP network, its MAVLink address on that link (or the link itself when none is open)."""
+    if fleet is None:
+        raise ValueError('Fleet service is unavailable')
+    host, port = entry.get('host'), int(entry.get('gateway_port') or 14550)
+    opened = None
+    if host and entry.get('via') == 'udp':
+        if entry['system_id'] in bridge.routes:
+            pass                                   # already heard on one of the links
+        elif bridge.extra is not None and getattr(bridge, 'mode', None) == 'real' and bridge.state_snapshot()['connected']:
+            # Its own saved link, so it is still there after a GCS restart (2026-12-23).
+            try:
+                bridge.extra.add(dict(type='udp', host=host, port=port, label=entry['drone_id']))
+            except ValueError:
+                bridge.add_udp_peer(entry['system_id'], host, port)
+        elif bridge.conn_type == 'udp' and bridge.socket is not None and bridge.state_snapshot()['connected']:
+            bridge.add_udp_peer(entry['system_id'], host, port)
+        elif bridge.conn_type == 'udp':
+            listen = (bridge.state.get('connection') or {}).get('listen_port') or 14551
+            config = dict(type='udp', host=host, port=port, listen_port=listen)
+            bridge.connect(config)
+            bridge.add_udp_peer(entry['system_id'], host, port)
+            if getattr(bridge, 'mode', None) == 'real':
+                save_field_link(config)
+            opened = f'{host}:{port}'
+    fleet.configure(dict(drone_id=entry['drone_id'], label=str(label or entry['drone_id'])[:60], transport='mavlink',
+                         system_id=entry['system_id'], token=entry['token']))
+    return {'ok': True, 'drone_id': entry['drone_id'], 'system_id': entry['system_id'], 'link_opened': opened}
+
+
+def make_handler(bridge, fleet=None, missions=None, trees=None, office=None):
     missions = missions or MissionStore(components.CONFIG_DIR / 'missions')
+    trees = trees or TreeStore(components.CONFIG_DIR / 'trees')   # BT Studio trees (2026-12-03)
+    # Accounts, security, network scan, hardware profile, updates, help desk (2026-12-24, services.py).
+    office = office or Services(components.CONFIG_DIR, bridge, fleet, pairing, VERSION, list_available_ports)
 
     class Handler(BaseHTTPRequestHandler):
+        server_version, sys_version = 'AERIXIS', ''
+        timeout = 60                  # a silent connection must not hold a thread for ever
+        note = None                   # the command of this request for the activity list (Services.note)
+
         def log_message(self, fmt, *args):
             pass  # suppress clutter in terminal
 
-        def _json(self, value, status=200):
-            body = json.dumps(value).encode('utf-8')
+        def _json(self, value, status=200, headers=()):
+            note, self.note = self.note, None
+            if note:
+                failed = isinstance(value, dict) and (value.get('error') or ('not accepted' if value.get('ok') is False else ''))
+                office.noted(note, str(failed or ('' if status < 400 else status)))
+            self._send(json.dumps(value).encode('utf-8'), 'application/json', status, headers)
+
+        def _send(self, body, kind, status=200, headers=(), page=False, cache='no-store'):
             self.send_response(status)
-            self.send_header('Content-Type', 'application/json')
+            self.send_header('Content-Type', kind)
             self.send_header('Content-Length', str(len(body)))
-            self.send_header('Cache-Control', 'no-store')
+            self.send_header('Cache-Control', cache)
+            for name, value in [*security_headers(page).items(), *headers]:
+                self.send_header(name, value)
             self.end_headers()
             self.wfile.write(body)
 
+        def _reply(self, answer):
+            if not isinstance(answer, Reply):
+                self._json(answer)
+            elif answer.data is not None:
+                self._send(answer.data, answer.kind, answer.status, answer.headers)
+            else:
+                self._json(answer.value, answer.status, answer.headers)
+
         def do_GET(self):
+            try:
+                who = office.admit(self)
+                answer = office.get(self, who)
+            except Refused as exc:
+                self._json({'error': str(exc), 'code': exc.code}, exc.status)
+                return
+            except (ValueError, OSError, RuntimeError) as exc:
+                self._json({'error': str(exc)}, 400)
+                return
+            except Exception as exc:                          # say so on the page instead of hanging up on it
+                traceback.print_exc()
+                self._json({'error': f'This went wrong inside the ground station ({type(exc).__name__}). Its log has the details.'}, 500)
+                return
+            if answer is not None:
+                self._reply(answer)
+                return
+            if self.path == '/api/pairing':
+                self._json(pairing.snapshot() if pairing else {'drones': [], 'targets': [], 'enabled': False})
+                return
             if self.path == '/api/fleet':
                 self._json(fleet.snapshot() if fleet else {'drones': []})
+                return
+            if self.path == '/api/positions':
+                self._json(bridge.positions())
+                return
+            if self.path == '/api/mesh_relay':
+                self._json(mesh_relay.status())
                 return
             if self.path == '/api/state':
                 state = bridge.state_snapshot()
@@ -157,6 +254,9 @@ def make_handler(bridge, fleet=None, missions=None):
                 return
             if self.path == '/api/missions':
                 self._json(missions.catalog())
+                return
+            if self.path == '/api/trees':
+                self._json(trees.catalog())
                 return
             if self.path.startswith('/api/onboard/discover'):
                 # Onboard panels (port 8090) on this computer's networks, for "Onboard calibration".
@@ -207,9 +307,6 @@ def make_handler(bridge, fleet=None, missions=None):
             rel_path = self.path.split('?')[0].lstrip('/')
             if rel_path in GUI_PAGES:
                 base, rel_path = FRONTEND, GUI_PAGES[rel_path]
-            elif rel_path == 'gui3' or rel_path.startswith('gui3/'):
-                # GUI 3 (React + three.js): only its built files (frontend/gui3/dist, `npm run build`).
-                base, rel_path = FRONTEND / 'gui3' / 'dist', rel_path[5:] or 'index.html'
             else:
                 base = FRONTEND / 'shared'
             fpath = (base / rel_path).resolve()
@@ -227,13 +324,8 @@ def make_handler(bridge, fleet=None, missions=None):
                     '.woff': 'font/woff',
                 }
                 ctype = mimes.get(fpath.suffix.lower(), 'application/octet-stream')
-                data = fpath.read_bytes()
-                self.send_response(200)
-                self.send_header('Content-Type', ctype)
-                self.send_header('Content-Length', str(len(data)))
-                self.send_header('Cache-Control', 'no-cache')
-                self.end_headers()
-                self.wfile.write(data)
+                page = fpath.suffix.lower() == '.html'
+                self._send(fpath.read_bytes(), ctype, page=page, cache='no-cache')
                 return
 
             self._json({'error': 'Not found'}, 404)
@@ -246,6 +338,12 @@ def make_handler(bridge, fleet=None, missions=None):
                 request = json.loads(self.rfile.read(length) or b'{}')
                 if not isinstance(request, dict):
                     raise ValueError('Expected a JSON object')
+                who = office.admit(self, request)              # who is asking, and may they (gatekeeper.py)
+                self.note = office.note(self, who, request)
+                answer = office.post(self, who, request)
+                if answer is not None:
+                    self._reply(answer)
+                    return
 
                 if self.path == '/api/camera/window':
                     # Field camera window (2026-11-19): it starts a program on THIS laptop, so loopback + GCS header
@@ -270,7 +368,8 @@ def make_handler(bridge, fleet=None, missions=None):
                         planner_ai.release_gpu()     # Gazebo first; the chat model reloads on demand (SIH needs no GPU)
                     if self.path == '/api/sim/start':
                         sim.start(request.get('drones', 1), request.get('home') or [], request.get('show3d', True),
-                                  request.get('cameras', True), engine=engine)
+                                  request.get('cameras', True), engine=engine,
+                                  people=request.get('people'))
                         self._json({'ok': True})
                     elif self.path == '/api/sim/stop':
                         sim.stop(); self._json({'ok': True})
@@ -342,6 +441,22 @@ def make_handler(bridge, fleet=None, missions=None):
                     result['link_closed'] = bridge.set_mode(mode)
                     self._json(result)
                     return
+                if self.path.startswith('/api/pairing/'):
+                    if self.headers.get('X-AS2-GCS') != '1':
+                        raise ValueError('Missing GCS request header')
+                    if pairing is None:
+                        raise ValueError('Drone discovery is unavailable')
+                    if self.path == '/api/pairing/targets':
+                        self._json(pairing.set_targets(request.get('targets') or [], request.get('enabled')))
+                    elif self.path == '/api/pairing/discover':
+                        self._json({'ok': True, 'sent': pairing.discover_now()})
+                    elif self.path == '/api/pairing/pin':
+                        self._json(pairing.pair_pin(request.get('pin')))
+                    elif self.path == '/api/pairing/connect':
+                        self._json(connect_found(bridge, fleet, pairing.offer(request.get('key')), request.get('label')))
+                    else:
+                        self._json({'error': 'Not found'}, 404)
+                    return
                 if self.path == '/api/fleet/remove':
                     if self.headers.get('X-AS2-GCS') != '1':
                         raise ValueError('Missing GCS request header')
@@ -360,6 +475,9 @@ def make_handler(bridge, fleet=None, missions=None):
                         archive.note_stage(request)          # kept for the mission archive
                         request.pop('gcs_label', None)       # GCS-only: never sent to the drone
                     result = fleet.configure(request) if self.path.endswith('/profile') else fleet.command(request)
+                    if self.path.endswith('/profile') and pairing is not None and request.get('transport') == 'mavlink':
+                        # Added by hand with its token: that drone now stores this GCS and is found by itself next time.
+                        result['pairing_sent'] = pairing.pair_token(request.get('token'))
                     self._json(result)
                     return
                 if self.path in ('/api/llm/start', '/api/llm/chat'):
@@ -385,7 +503,7 @@ def make_handler(bridge, fleet=None, missions=None):
                     if folder != archive.root.resolve() and archive.root.resolve() not in folder.parents:
                         raise ValueError('Not a mission archive folder')
                     folder.mkdir(parents=True, exist_ok=True)
-                    subprocess.Popen(['xdg-open', str(folder)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    open_folder(folder)
                     self._json({'ok': True, 'folder': str(folder)})
                     return
                 if self.path in ('/api/missions/save', '/api/missions/delete', '/api/missions/describe'):
@@ -416,6 +534,45 @@ def make_handler(bridge, fleet=None, missions=None):
                                            ': ' + ', '.join(f'{k} {v}' for k, v in results.items()))
                     self._json({'ok': all(v == 'ok' for v in results.values()), 'results': results})
                     return
+                if self.path == '/api/tuning':
+                    # Live speed/altitude from the Operations sliders, each drone over its signed link. The
+                    # drone acknowledges every request; a lost one is sent again (latest value wins onboard).
+                    if self.headers.get('X-AS2-GCS') != '1':
+                        raise ValueError('Missing GCS request header')
+                    if fleet is None:
+                        raise ValueError('Fleet service is unavailable')
+                    body = {k: request[k] for k in ('speed_mps', 'altitude_m') if k in request}
+                    if not body:
+                        raise ValueError('Give speed_mps and/or altitude_m (null = as planned)')
+                    for k, (low, high) in (('speed_mps', (1.0, 8.0)), ('altitude_m', (5.0, 50.0))):
+                        v = body.get(k)
+                        if v is not None and (isinstance(v, bool) or not isinstance(v, (int, float)) or not low <= v <= high):
+                            raise ValueError(f'{k} must be {low:g}-{high:g} or null')
+                    wanted = request.get('drone_ids') or list(fleet.profiles)
+
+                    def send(drone_id):
+                        error = ''
+                        for _ in range(3):
+                            try:
+                                return drone_id, fleet.command(dict(drone_id=drone_id, action='tuning', **body))
+                            except (ValueError, OSError, RuntimeError) as exc:
+                                error = str(exc)
+                                if 'must be' in error or 'Add and connect' in error:
+                                    break
+                        return drone_id, {'error': error}
+                    with ThreadPoolExecutor(max_workers=max(1, len(wanted))) as pool:
+                        results = dict(pool.map(send, wanted))
+                    ok = {k: v for k, v in results.items() if 'error' not in v}
+                    text = ', '.join(f'{k} ' + ('ok' if k in ok else v['error'][:60]) for k, v in results.items())
+                    parts = []
+                    if 'speed_mps' in body:
+                        parts.append('speed ' + ('as planned' if body['speed_mps'] is None else f"{body['speed_mps']:.1f} m/s"))
+                    if 'altitude_m' in body:
+                        parts.append('altitude ' + ('as planned' if body['altitude_m'] is None else f"{body['altitude_m']:.1f} m"))
+                    with bridge.state_lock:
+                        bridge._append_log('INFO' if len(ok) == len(results) else 'WARN', 'Operator ' + ', '.join(parts) + ': ' + text)
+                    self._json({'ok': len(ok) == len(results), 'results': results})
+                    return
                 if self.path == '/api/safety':
                     if self.headers.get('X-AS2-GCS') != '1':
                         raise ValueError('Missing GCS request header')
@@ -436,6 +593,9 @@ def make_handler(bridge, fleet=None, missions=None):
                         wanted = list(profiles)
                     if not isinstance(wanted, list) or not wanted:
                         raise ValueError('Choose the aircraft for the emergency command')
+                    if str(request.get('action', '')).upper() == 'KILL' and request.get('confirm') != 'KILL':
+                        # The kill switch crashes flying drones: only the GCS kill dialog (which asks twice) sends it.
+                        raise ValueError('KILL needs the kill-switch confirmation')
                     unknown = [d for d in wanted if d not in profiles or profiles[d].get('transport') != 'mavlink']
                     if unknown:
                         raise ValueError('No telemetry-radio aircraft: ' + ', '.join(map(str, unknown)))
@@ -459,13 +619,26 @@ def make_handler(bridge, fleet=None, missions=None):
                     result = bridge.arm(list(radio.values()), bool(request.get('arm'))) if radio else {'ok': False}
                     self._json(dict(result, drones=radio, skipped=skipped))
                     return
+                if self.path in ('/api/trees/save', '/api/trees/delete'):
+                    if self.headers.get('X-AS2-GCS') != '1':
+                        raise ValueError('Missing GCS request header')
+                    self._json(getattr(trees, self.path.rsplit('/', 1)[1])(request))
+                    return
+                if self.path == '/api/tree/check':
+                    # Behaviour-tree studio (2026-12-03): the drone's safety-shell rule on the GCS, so a
+                    # problem shows while editing (the drone checks again on upload). Read-only.
+                    if self.headers.get('X-AS2-GCS') != '1':
+                        raise ValueError('Missing GCS request header')
+                    self._json(tree_shell.check_xml(request.get('xml')))
+                    return
                 if self.path == '/api/plan/kml':
                     if self.headers.get('X-AS2-GCS') != '1':
                         raise ValueError('Missing GCS request header')
                     # Planning validates, partitions and produces preview XML.
                     # It never uploads or starts anything: upload stays a
                     # separate, individually acknowledged step per aircraft.
-                    result = planner_bridge.plan_mission(request)
+                    # BT Studio trees (2026-12-04): the same planner, then each drone's own studio tree.
+                    result = studio_plan.plan(request, trees) if request.get('template') == 'studio' else planner_bridge.plan_mission(request)
                     self._json(result)
                     return
                 if self.path == '/api/mode' and request.get('drone_ids'):
@@ -491,11 +664,24 @@ def make_handler(bridge, fleet=None, missions=None):
                     if fleet is not None:
                         fleet.kick()   # poll the mission managers now, not after a back-off
                     self._json(res)
+                elif self.path in ('/api/links/add', '/api/links/remove'):
+                    # More drone links beside the main one (one MK15 per drone).
+                    if self.headers.get('X-AS2-GCS') != '1':
+                        raise ValueError('Missing GCS request header')
+                    if bridge.extra is None:
+                        raise ValueError('Extra links are unavailable')
+                    res = (bridge.extra.add(request) if self.path.endswith('/add')
+                           else bridge.extra.remove(str(request.get('id') or '')))
+                    if fleet is not None:
+                        fleet.kick()
+                    self._json(res)
                 elif self.path == '/api/disconnect':
                     res = bridge.disconnect()
                     self._json(res)
                 else:
                     self._json({'error': 'Not found'}, 404)
+            except Refused as exc:
+                self._json({'error': str(exc), 'code': exc.code}, exc.status)
             except (ValueError, TypeError, KeyError, OSError, RuntimeError) as exc:
                 self._json({'error': str(exc)}, 400)
             except Exception as exc:
@@ -534,15 +720,28 @@ def main():
         fleet.kick()
     bridge.on_retarget = follow
     missions = MissionStore(Path(args.fleet_config).parent / 'missions')
+    trees = TreeStore(Path(args.fleet_config).parent / 'trees')
+    global pairing
+    pairing = Discovery(Path(args.fleet_config).parent, bridge, fleet)
+    bridge.start_extra_links(Path(args.fleet_config).parent / 'extra_links.json')
     start_sim_auto_stop(fleet)
     reopened = reopen_field_link(bridge)
     if reopened:
         print(f'Field link reopened: {reopened}')
-    server = ThreadingHTTPServer((args.web_host, args.web_port), make_handler(bridge, fleet, missions))
-    print(f'AERIXIS Mission Control · GCS server running at http://{args.web_host}:{args.web_port}')
+    office = Services(Path(args.fleet_config).parent, bridge, fleet, pairing, VERSION, list_available_ports)
+    handler = make_handler(bridge, fleet, missions, trees, office)
+    try:
+        server = Server((args.web_host, args.web_port), handler)
+    except OSError as exc:
+        fleet.close()
+        bridge.close()
+        sys.exit(f'Port {args.web_port} is used by another program (is another ground station running?): {exc}')
+    office.start(handler)
+    print(f'AERIXIS Mission Control {VERSION} · GCS server running at http://{args.web_host}:{args.web_port}', flush=True)
     try:
         server.serve_forever()
     finally:
+        office.close()
         planner_ai.stop()
         fleet.close()
         bridge.close()

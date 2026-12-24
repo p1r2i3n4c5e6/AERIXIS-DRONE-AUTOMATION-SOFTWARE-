@@ -89,6 +89,16 @@ class RadioClock(unittest.TestCase):
         finally:
             link.relay.close()
 
+    def test_drone_minutes_behind_still_answers(self):
+        # 2026-12-10, Pi 5 after a power cycle: 145 s behind is INSIDE the relay's window, so its clock does not
+        # follow the GCS, and every reply (stamped drone time + 60 s) looked expired: "mission manager ERROR".
+        link = Link(self.manager, self.clock_file, -145)
+        try:
+            self.assertTrue(link.client.request(PROFILE, '/api/status', timeout=9)['ok'])
+            self.assertTrue(link.client.request(PROFILE, '/api/mission/reconcile', body={}, timeout=10)['ok'])
+        finally:
+            link.relay.close()
+
     def test_drone_ahead_follows_the_gcs(self):
         link = Link(self.manager, self.clock_file, +600)
         try:

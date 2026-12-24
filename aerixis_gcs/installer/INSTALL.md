@@ -1,8 +1,7 @@
 # Installing AERIXIS Mission Control
 
 AERIXIS Mission Control is the ground station of the AERIXIS rescue-drone software. You use it to
-plan missions, upload them to the drones and follow them. It runs in your browser window and works
-without internet.
+plan missions, upload them to the drones and follow them. It works without internet.
 
 ## Linux: the .deb package (recommended)
 
@@ -51,6 +50,25 @@ uses Microsoft Edge WebView2 (built into Windows 10 and 11).
 The installer is not code-signed yet. Windows SmartScreen may say "Windows protected your PC":
 click **More info**, then **Run anyway**. The simulators are shown but greyed out:
 they need Linux. Uninstall from **Settings → Apps**. Your settings stay in `%APPDATA%\AERIXIS`.
+
+**Windows Firewall stays on.** The installer adds rules for this program only: it may receive data from
+private networks (the HM30 cable, your router, an MK15 hotspot), and nothing from the internet. If a drone
+still shows "no heartbeat", open **Help desk** in the program: it checks the firewall, the cable, the
+Wi-Fi and the drone one after the other, and has an **Allow it** button.
+
+**Camera in its own window:** needs a video player on Windows. Install VLC from videolan.org. *Live
+detection* works without it.
+
+## Updates
+
+The program looks for a new version every few hours and shows a badge on **Updates** when there is one.
+The page lists what is new and whether the version is stable. Press **Install**: the program closes,
+installs the update and opens again. It never installs by itself, and never while a drone is armed.
+
+- **Stable**: tested releases, for flying. This is the default.
+- **Test**: every new version at once, for trying out on the bench.
+
+Every version is signed. A changed or damaged installer is deleted, not installed.
 
 ## Linux: the archive (any distribution)
 

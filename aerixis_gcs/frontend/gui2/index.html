@@ -5,34 +5,21 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>AERIXIS Mission Control</title>
   <meta name="description" content="AERIXIS ground control for flood-rescue drone swarms: connect, check, plan, upload, fly and review.">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;600&family=IBM+Plex+Mono:wght@400;600&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/ui/css/fonts.css?v=1">
   <link rel="icon" type="image/svg+xml" href="/ui/brand/aerixis-icon.svg">
   <link rel="icon" type="image/png" sizes="512x512" href="/ui/brand/aerixis-icon-512.png">
   <link rel="apple-touch-icon" href="/ui/brand/aerixis-icon-512.png">
   <meta name="theme-color" content="#0B2347">
   <link rel="stylesheet" href="/vendor/leaflet.css">
-  <link rel="stylesheet" href="/ui/css/gcs.css?v=29">
+  <link rel="stylesheet" href="/vendor/maplibre-gl.css">
+  <link rel="stylesheet" href="/ui/css/gcs.css?v=48">
   <link rel="stylesheet" href="/ui/css/hallmark.css?v=6">
-  <link rel="stylesheet" href="/gui2/layout.css?v=6">
+  <link rel="stylesheet" href="/gui2/layout.css?v=7">
   <link rel="stylesheet" href="/ui/css/copilot.css?v=2">
   <link rel="stylesheet" href="/ui/css/splash.css?v=1">
-  <script>
-    // Apply the saved theme before first paint so the page never flashes.
-    // Appearance (appearance.js): mode light / dark / midnight / system, accent multi or one colour.
-    try {
-      const d = document.documentElement, a = JSON.parse(localStorage.getItem('as2gcs.appearance')) || {};
-      let m = a.mode || JSON.parse(localStorage.getItem('as2gcs.theme')) || 'system';
-      if (m === 'system') m = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
-      d.dataset.theme = m === 'light' ? 'light' : 'dark';
-      if (m === 'midnight') d.dataset.shade = 'midnight';
-      const moved = JSON.parse(localStorage.getItem('as2gcs.hallmarkMoved') || 'false');
-      const acc = !a.accent || (!moved && a.accent === 'multi') ? 'hallmark' : a.accent;
-      if (acc === 'hallmark' || acc === 'multi') d.dataset.accent = acc;
-      else { d.dataset.accent = 'single'; d.style.setProperty('--theme-accent', acc); }
-    } catch (e) { document.documentElement.dataset.theme = 'light'; }
-  </script>
+  <link rel="stylesheet" href="/ui/css/pro.css?v=5">
+  <link rel="stylesheet" href="/ui/css/office.css?v=1">
+  <script src="/ui/js/boot.js?v=1"></script>
 </head>
 <body class="layout-next">
   <!-- Loading splash: first thing on screen, removed by ui/js/splash.js once the app is ready. -->
@@ -94,7 +81,8 @@
     <div class="side-scrim nx-hidden" id="side-scrim"></div>
   </div>
   <div class="toasts" id="toasts" aria-live="polite"></div>
-  <script src="/vendor/leaflet.js" onerror="window.AerixisSplash && AerixisSplash.step('maps', 'warn', 'map library missing')"></script>
-  <script type="module" src="/ui/js/main.js?v=40" onerror="window.AerixisSplash && AerixisSplash.fail('The interface could not start', 'ui/js/main.js did not load from the GCS server.')"></script>
+  <script src="/vendor/leaflet.js"></script>
+  <script src="/vendor/maplibre-gl.js"></script>
+  <script type="module" src="/ui/js/main.js?v=44"></script>
 </body>
 </html>

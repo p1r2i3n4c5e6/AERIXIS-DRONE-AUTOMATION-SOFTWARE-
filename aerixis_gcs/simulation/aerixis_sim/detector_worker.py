@@ -11,6 +11,7 @@ PyTorch, CUDA). Frames arrive on stdin, detections leave on stdout:
 
 Only the 'person' class is kept (a one-class model counts as person).
 """
+import os
 import json
 import sys
 import time
@@ -24,6 +25,7 @@ def main():
     out = sys.stdout
     try:
         import torch
+        torch.set_num_threads(max(1, int(os.environ.get('TORCH_NUM_THREADS', '2'))))
         from ultralytics import YOLO
         model = YOLO(path)
         device = 'cuda:0' if torch.cuda.is_available() else 'cpu'

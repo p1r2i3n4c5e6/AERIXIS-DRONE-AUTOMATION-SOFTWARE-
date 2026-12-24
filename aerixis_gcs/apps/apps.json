@@ -1,0 +1,9 @@
+[
+ {"id": "mk15-link", "name": "AERIXIS Link", "for": "SIYI MK15 (Android 9)", "version": "1.0.0", "file": "AERIXIS-Link-1.0.0.apk",
+  "sha256": "9dc22d266a6bd3e46a5a248e2c94fd3348d7280f036fbf207884adabeaf3493b",
+  "about": "Passes the drone behind an MK15 on to the router's network, so this computer reaches it without a cable.",
+  "source": "https://github.com/p1r2i3n4c5e6/AERIXIS-MK15-Link"},
+ {"id": "ip-scanner", "name": "IP Scanner", "for": "Android phones", "version": "", "file": "", "sha256": "",
+  "about": "Lists every device on the Wi-Fi, from a phone. This ground station has the same list on its Networks page.",
+  "source": "https://github.com/p1r2i3n4c5e6/IPScanner"}
+]

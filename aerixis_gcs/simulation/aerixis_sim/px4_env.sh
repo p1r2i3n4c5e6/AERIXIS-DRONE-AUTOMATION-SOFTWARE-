@@ -33,6 +33,9 @@ print(i['world'], h['latitude_deg'], h['longitude_deg'], h['altitude_m'])" "$RUN
 # running arena world. Runs in the foreground; callers start it in the background.
 spawn_px4() {
   local i=$1 x y
+  # One ROS domain per drone (2026-12-05, launch/sim.sh + sitl_onboard.sh): PX4 instance i publishes
+  # on domain base+i, where drone i's onboard programs listen.
+  [ "${SIM_DOMAIN_PER_DRONE:-1}" = 1 ] && export ROS_DOMAIN_ID=$(( ${ROS_DOMAIN_ID:-0} + i ))
   IFS=, read -r x y < <(python3 -c "import json,sys; s=json.load(open(sys.argv[1]))['spawns'][int(sys.argv[2])]; print(f\"{s['x']},{s['y']}\")" "$RUN/sim_info.json" "$i")
   if [ "$ENGINE" = sih ]; then
     # SIH: each drone's physics starts at its own spawn point (the arena centre is the home of

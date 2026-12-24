@@ -21,6 +21,17 @@ function simSettling(s) {
 const seen = new Map();   // key -> last value, so each condition alerts once until it clears
 const since = new Map();  // key -> first time a condition was observed (debounce)
 const ERR = 20000, WARN = 10000;
+// Person response operations (onboard behaviour tree) and what the pop-up says when one starts.
+const RESPONSE_OPS = {
+  ApproachOverhead: ['person found — mission paused', 'Flying over the person to geotag them.'],
+  GeotagOverhead: ['person found — mission paused', 'Over the person: taking the geotag.'],
+  TrackTarget: ['person found — mission paused', 'Tracking the person.'],
+  OrbitTarget: ['person found — mission paused', 'Orbiting the person.'],
+  AcquireTarget: ['delivery — mission paused', 'Looking for the person to deliver a package to.'],
+  FlyToTarget: ['delivery — mission paused', 'Flying to the person to drop a package.'],
+  DropAtTarget: ['delivery — mission paused', 'Flying to the person to drop a package.'],
+};
+const COVER_OPS = ['SurveyWaypoint', 'ResumeCoverage', 'HelpRemainingLanes'];
 
 function edge(key, active, delayMs = 0) {
   const now = Date.now();
@@ -70,7 +81,10 @@ export function watch(s) {
 
   // GCS server errors (e.g. an emergency command that was not acknowledged).
   if (s.stateOk) {
-    const gcsLogs = (s.state?.logs || []).filter(l => l.severity === 'ERROR');
+    // Only the GCS's OWN errors (2026-12-06): a drone's messages (guardian, PX4 link, onboard log) carry its system
+    // ID and have their own per-drone alerts; they were shown as "GCS error" (31 + 26 pop-ups in one test session).
+    const gcsLogs = (s.state?.logs || []).filter(l => l.severity === 'ERROR' && l.drone == null
+      && !/^(System \d+ |mavlink_gateway_|PX4 uXRCE-DDS|AERIXIS core:)/.test(l.message || ''));
     const lastGcs = gcsLogs[gcsLogs.length - 1], key = lastGcs ? `${lastGcs.time}${lastGcs.message}` : '';
     if (lastGcs && gcsLogT !== null && key !== gcsLogT) raise(() => toast('GCS error', lastGcs.message, 'bad', ERR));
     gcsLogT = key;
@@ -90,15 +104,91 @@ export function watch(s) {
     const runEnd = exec.mission_id && ['FAILURE', 'ERROR', 'CANCELLED', 'INTERRUPTED', 'SUCCESS'].includes(exec.state) ? `${exec.mission_id}:${exec.state}` : null;
     const prevEnd = seen.get(`end:${id}`);
     if (runEnd && prevEnd !== runEnd) {
-      if (prevEnd !== undefined) raise(() => exec.state === 'SUCCESS' ? toast(`${name}: mission completed`, exec.detail || '', 'ok', WARN)
+      // A delivery that failed (phase 2) is a warning that stays until closed: the person is still
+      // open on the fleet board, so another drone with packages can serve them.
+      if (prevEnd !== undefined) raise(() => exec.state === 'SUCCESS' ? (/delivery not done/.test(exec.detail || '')
+        ? toast(`${name}: delivery not done`, `${exec.detail}. The person stays open on the fleet board for another drone with packages.`, 'warn', 0)
+        : toast(`${name}: mission completed`, exec.detail || '', 'ok', WARN))
         : toast(`${name}: mission ${exec.state.toLowerCase()}`, exec.detail || 'The behaviour tree ended without success. See Operations → BT execution and the onboard log for the failing node.', 'bad', 0));
       seen.set(`end:${id}`, runEnd);
     } else if (!runEnd && prevEnd === undefined) seen.set(`end:${id}`, null);
 
-    const faults = [...(fc.sensors || []).map(x => `${x} sensor unhealthy${x.startsWith('MAG') ? ' (compass calibration / interference)' : ''}`), ...(fc.faults || [])];
-    const fkey = faults.join('|'), fprev = seen.get(`faults:${id}`);
-    if (fkey && fkey !== fprev) raise(() => toast(`${name}: flight controller fault`, `Do not fly until resolved: ${faults.join('; ')}`, 'bad', 0));
-    seen.set(`faults:${id}`, fkey);
+    // Person response pop-ups (2026-12-10, user): person found -> mission paused, geotag made, mission resumed.
+    // From the drone's active operation and its geotag list (each tag has a unique id); the first sight of an
+    // aircraft is history, not news.
+    const tags = r.geotags || [], knownTags = seen.get(`tags:${id}`);
+    if (knownTags === undefined) seen.set(`tags:${id}`, new Set(tags.map(t => t.id)));
+    else for (const t of tags) {
+      if (knownTags.has(t.id)) continue;
+      knownTags.add(t.id);
+      if (seen.get(`resp:${id}`)) seen.get(`resp:${id}`).tagged = true;
+      const at = Number.isFinite(t.latitude) ? `${t.latitude.toFixed(6)}, ${t.longitude.toFixed(6)}` : 'position recorded';
+      raise(() => toast(`${name}: person geotagged ✓`, `${t.label || 'person'} at ${at}${t.sigma_m != null ? ` ±${t.sigma_m} m` : ''}`, 'ok', WARN));
+    }
+
+    const op = r.active_operation || '';
+    let resp = seen.get(`resp:${id}`);
+    if (active && RESPONSE_OPS[op]) {
+      if (!resp && seen.has(`ops:${id}`)) {
+        const [title, text] = RESPONSE_OPS[op];
+        raise(() => toast(`${name}: ${title}`, text, 'info', WARN));
+      }
+      if (!resp) { resp = { tagged: false }; seen.set(`resp:${id}`, resp); }
+    } else if (resp && (!active || COVER_OPS.includes(op))) {
+      seen.delete(`resp:${id}`);
+      if (active) raise(() => toast(`${name}: mission resumed`, resp.tagged ? 'Person geotagged; back on the search lanes.'
+        : 'The person was not geotagged (lost from view); their rough position is kept. Back on the search lanes.',
+        resp.tagged ? 'ok' : 'warn', WARN));
+    }
+    seen.set(`ops:${id}`, true);
+    // Flight-controller faults (2026-12-06): only when they persist 5 s (PX4 reports sensors unhealthy for a few
+    // seconds while it starts: 24 pop-ups per test session), and again only when a NEW fault appears.
+    // Position-estimate flags (2026-12-10, user): "local/global position, velocity, home position invalid" mean PX4 has
+    // no trustworthy position yet (indoors, weak GPS). On the ground disarmed that is "not ready to fly", told once
+    // as a fading warning; armed or flying it stays a red fault below.
+    const armed = fc.status?.arming === 'armed';
+    const POSITION = /(local|global) (position|velocity) invalid|home position invalid|position invalid|velocity invalid/i;
+    const allFaults = [...(fc.sensors || []).map(x => `${x} sensor unhealthy${x.startsWith('MAG') ? ' (compass calibration / interference)' : ''}`), ...(fc.faults || [])];
+    const waiting = armed ? [] : allFaults.filter(f => POSITION.test(f));
+    const faults = armed ? allFaults : allFaults.filter(f => !POSITION.test(f));
+    e = edge(`nopos:${id}`, waiting.length > 0, 5000);
+    if (e === 'raised') raise(() => toast(`${name}: not ready to fly — waiting for a position fix`,
+      `PX4 has no trustworthy position yet (${waiting.join('; ')}). Normal indoors or with weak GPS; it clears with a good GPS fix outdoors.`, 'warn', WARN));
+    const shown = seen.get(`faults-shown:${id}`) || [];
+    const fresh = faults.filter(f => !shown.includes(f));
+    e = edge(`faults:${id}`, fresh.length > 0, 5000);
+    if (e === 'raised') {
+      raise(() => toast(`${name}: flight controller fault`, `Do not fly until resolved: ${faults.join('; ')}`, 'bad', 0));
+      seen.set(`faults-shown:${id}`, [...shown, ...fresh]);
+      seen.set(`faults:${id}`, false);              // the next NEW fault raises again
+    }
+    if (!faults.length && shown.length) {
+      seen.set(`faults-shown:${id}`, []);
+      raise(() => toast(`${name}: flight controller faults cleared`, '', 'ok', WARN));
+    }
+
+    // 2026-12-04 (user request): say when PX4 switches to Offboard. On the ground after power-on it is
+    // AERIXIS's standby (auto-Offboard); at a mission start it is the switch for the autonomous mission.
+    const nav = fc.status?.nav, navPrev = seen.get(`nav:${id}`);
+    if (nav && navPrev !== undefined && nav !== navPrev && nav === 'OFFBOARD') {
+      const forMission = active || ['STARTING', 'RUNNING'].includes(exec.state);
+      raise(() => toast(forMission ? `${name}: mode switched to Offboard for autonomous mission`
+        : `${name}: mode switched to Offboard (standby on the ground)`,
+        forMission ? `PX4 was in ${navPrev}; AERIXIS took over for the mission. The remote's mode switch takes control back.`
+          : 'AERIXIS holds Offboard while disarmed, ready for a mission. The remote\'s mode switch takes control back.', 'ok', WARN));
+    }
+    if (nav) seen.set(`nav:${id}`, nav);
+
+    // Phase 3 (2026-12-04): a drone that finished its lanes helps a slower one (agreed over the mesh).
+    const work = sw.work || {}, ho = work.handover, hp = work.help;
+    if (ho?.helper) {
+      const k = `handover:${id}:${ho.helper}:${ho.from_lane}`;
+      if (!seen.has(k)) { seen.set(k, true); raise(() => toast(`${name}: lanes ${ho.from_lane}+ handed to ${ho.helper}`, `${ho.helper} finished its own lanes and helps finish this drone's area (new split of the remaining lanes).`, 'ok', WARN)); }
+    }
+    if (hp?.done) {
+      const k = `helpdone:${id}:${hp.owner}:${hp.from_lane}`;
+      if (!seen.has(k)) { seen.set(k, true); raise(() => toast(`${name}: helped ${hp.owner}, lanes ${hp.from_lane}+ flown`, '', 'ok', WARN)); }
+    }
 
     for (const m of fc.messages || []) {
       const k = `msg:${id}:${m.time}:${m.text}`;

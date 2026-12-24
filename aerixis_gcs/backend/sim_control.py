@@ -177,8 +177,15 @@ class SimControl:
             # A failure stays visible (with Retry) until the next start/add/stop.
             if self.state in ('idle', 'running') and self.process is None:
                 self.state = 'running' if comps.get('px4') else 'idle'
+            # Gazebo's physics server can crash on its own (2026-12-06: ODE "aabbBound" assertion after 27 min);
+            # PX4 runs in lock-step with it, so every drone freezes in the air. Say so instead of showing frozen drones.
+            message = self.message
+            if (self.state == 'running' and comps.get('px4') and self.settings.get('engine', 'gazebo') == 'gazebo'
+                    and not self.gazebo_alive()):
+                comps['gazebo'] = False
+                message = 'Gazebo stopped (physics crash): every drone is frozen. Stop and start the simulation again.'
             log = list(self.log)
-            return dict(state=self.state, message=self.message, components=comps,
+            return dict(state=self.state, message=message, components=comps,
                         settings=self.settings, log=log[-12:], launcher=str(SIM_SH), engines=self.engines(),
                         launcher_found=SIM_SH.is_file(), progress=self.progress(log, comps),
                         auto_stop=self.auto_status_locked())
@@ -208,6 +215,15 @@ class SimControl:
             failed=self.state == 'failed')
 
     @staticmethod
+    def gazebo_alive():
+        """The Gazebo physics server process ('gz sim -s ...') is running."""
+        try:
+            out = subprocess.run(['pgrep', '-f', 'gz sim -s'], capture_output=True, text=True, timeout=3).stdout
+        except (OSError, subprocess.SubprocessError):
+            return True     # cannot tell: do not raise a false alarm
+        return bool(out.strip())
+
+    @staticmethod
     def launcher_found():
         """The simulation launcher and the AERIXIS onboard software it starts for each drone."""
         return SIM_SH.is_file() and (AS2_DIR / 'rescue_ws/install/setup.bash').is_file()
@@ -222,8 +238,12 @@ class SimControl:
         gazebo = px4 and shutil.which('gz') is not None
         return dict(sih=sih, gazebo=gazebo)
 
-    def start(self, drones, home, show3d=True, cameras=True, engine='gazebo'):
+    def start(self, drones, home, show3d=True, cameras=True, engine='gazebo', people=None):
         drones = int(drones)
+        # People standing in the arena, scattered (2026-12-04); None = the arena's own 50.
+        people = None if people in (None, '', 0) else int(people)
+        if people is not None and not 1 <= people <= 200:
+            raise ValueError('People in the arena: 1 to 200')
         if engine not in ('gazebo', 'sih'):
             raise ValueError('Simulator must be gazebo (3D) or sih (light)')
         if not self.engines().get(engine):
@@ -243,13 +263,16 @@ class SimControl:
             self.state, self.message, self.last_action = 'starting', 'Preparing the arena…', 'start'
             self._reset_auto()
             self.log.clear()
-            self.settings.update(drones=drones, home=[lat, lon, alt], show3d=bool(show3d), cameras=bool(cameras), engine=engine)
+            self.settings.update(drones=drones, home=[lat, lon, alt], show3d=bool(show3d), cameras=bool(cameras), engine=engine,
+                                 people=people)
             self._save()
         args = ['start', str(drones), '--arena', '--home', f'{lat:.7f},{lon:.7f},{alt:.1f}', '--engine', engine]
         if not show3d:
             args.append('--no-3d')
         if not cameras:
             args.append('--no-cameras')
+        if people is not None:
+            args += ['--people', str(people)]
         threading.Thread(target=self._start_thread, args=(args,), daemon=True).start()
 
     def _start_thread(self, args):

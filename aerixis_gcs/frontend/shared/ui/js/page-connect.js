@@ -1,11 +1,12 @@
 // Step 1 — Connect. One chain, top to bottom: open the GCS telemetry link (serial radio in the
 // field, UDP in SITL), then register the aircraft that answer on that link.
-import { h, icon, card, badge, hint, api, store, prefs, toast, fill, refreshPorts, linkUp, isFresh, rescueOf, fmtAge, confirmDialog, lqClass, kbps } from './core.js';
+import { h, icon, card, badge, hint, api, store, prefs, toast, fill, refreshPorts, linkUp, isFresh, rescueOf, linksOf, fmtAge, confirmDialog, lqClass, kbps } from './core.js';
 import { features } from './features.js';
 import { archPanel } from './links.js';
 import { cameraButton, cameraUrl, CAMERA_URL } from './camerawin.js';
 import { sim, refreshSim, watchSim } from './simarena.js';
 import { createSimOverlay } from './simoverlay.js';
+import { linksCard } from './dronelinks.js';
 import { gcsPosition } from './mapview.js';
 
 const BAUDS = [9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600];
@@ -25,8 +26,8 @@ export const page = {
     // SIYI MK15 air unit + HM30 ground unit (laptop on the ground unit's LAN, the Pi's GCS link set to UDP).
     this.fieldLink = prefs.get('fieldLink', 'serial');
     this.linkSeg = h('div', { class: 'seg', style: { marginTop: '10px' } },
-      h('button', { 'data-link': 'serial', onclick: () => this.setFieldLink('serial') }, h('span', { html: icon('radio') }), 'Radio (serial)'),
-      h('button', { 'data-link': 'udp', onclick: () => this.setFieldLink('udp') }, h('span', { html: icon('link') }), 'Ethernet (UDP)'));
+      h('button', { 'data-link': 'serial', 'data-needs': 'serial', onclick: () => this.setFieldLink('serial') }, h('span', { html: icon('radio') }), 'Radio (serial)'),
+      h('button', { 'data-link': 'udp', 'data-needs': 'network', onclick: () => this.setFieldLink('udp') }, h('span', { html: icon('link') }), 'Ethernet (UDP)'));
     this.ethHost = h('input', { value: prefs.get('ethHost', '192.168.144.20'), placeholder: '192.168.144.20' });
     this.ethPort = h('input', { type: 'number', value: prefs.get('ethPort', 14550) });
     this.ethListen = h('input', { type: 'number', value: prefs.get('ethListen', 14551) });
@@ -34,9 +35,9 @@ export const page = {
       h('label', { class: 'field' }, 'Drone IP address', this.ethHost, h('small', {}, 'the Pi on the drone network')),
       h('label', { class: 'field' }, 'Drone port', this.ethPort, h('small', {}, 'onboard gateway: 14550')),
       h('label', { class: 'field' }, 'GCS listen port', this.ethListen, h('small', {}, 'the Pi sends here: 14551')),
-      h('label', { class: 'field' }, 'Camera video (RTSP)', this.camUrl = h('input', { value: cameraUrl(), placeholder: CAMERA_URL,
+      h('label', { class: 'field', 'data-needs': 'camera' }, 'Camera video (RTSP)', this.camUrl = h('input', { value: cameraUrl(), placeholder: CAMERA_URL,
         onchange: () => prefs.set('cameraUrl', this.camUrl.value.trim() || CAMERA_URL) }), h('small', {}, 'for Camera window (A8: 192.168.144.25)')));
-    this.camBtn = cameraButton('btn');
+    this.camBtn = cameraButton('btn'); this.camBtn.dataset.needs = 'camera';
     // Find drone (2026-11-20): search the HM30 cable and Wi-Fi for drones, connect with one click - no IP to type.
     this.findBtn = h('button', { class: 'btn sm', onclick: () => this.findDrones(true) }, h('span', { html: icon('drone') }), 'Find drone');
     this.findList = h('div');
@@ -87,14 +88,17 @@ export const page = {
     this.archCard = h('div', { class: 'arch-wrap' }, h('div', { class: 'row', style: { margin: '18px 0 10px' } },
       h('h3', { class: 'section-title' }, 'System architecture — per aircraft'), this.archTabs), this.archBox);
     root.append(h('section', { class: 'card c-blue', style: { marginBottom: '14px' } }, h('div', { class: 'card-head' }, h('div', { class: 'card-icon', html: icon('wave') }), h('div', {}, h('h3', {}, 'Connection chain'), h('p', {}, 'fleet overview — each hop turns green once confirmed live'))), this.pipe),
-      h('div', { class: 'cols-connect' }, this.linkCard, this.aircraftCard), this.netCard = this.networksCard(), this.archCard);
+      h('div', { class: 'cols-connect' }, this.linkCard, this.aircraftCard), this.moreLinks = linksCard(), this.nearbyCard = this.buildNearby(), this.netCard = this.networksCard(), this.archCard);
+    this.moreLinks.dataset.needs = 'swarm'; this.netCard.dataset.needs = 'network';
     this.buildSimPanel();
     this.fillPorts(); this.setMode(store.mode, true);
     // No simulator installed / switched on: no Simulation mode at all (2026-11-12).
     features.on(() => {
       const simBtn = this.modeSeg.querySelector('[data-mode="sim"]');
-      simBtn.style.display = features.simulation ? '' : 'none';
+      simBtn.style.display = this.modeSeg.style.display = features.simulation ? '' : 'none';
       if (!features.simulation && store.mode === 'sim') this.setMode('real');
+      // Settings -> Hardware: only a radio, or only network links: no choice to make.
+      if (features.has('serial') !== features.has('network')) this.setFieldLink(features.has('network') ? 'udp' : 'serial', true); else this.showFieldLink();
     });
   },
   // ---------- Simulation arena (Simulation mode only, started from this GCS computer) ----------
@@ -103,18 +107,22 @@ export const page = {
     this.simN = h('select', {}, ...[1, 2, 3, 4].map(n => h('option', { value: n, selected: (saved.drones || 1) === n }, n)));
     this.simLat = h('input', { type: 'number', step: '0.000001', value: saved.lat ?? '', placeholder: 'latitude' });
     this.simLon = h('input', { type: 'number', step: '0.000001', value: saved.lon ?? '', placeholder: 'longitude' });
-    this.sim3d = h('input', { type: 'checkbox', checked: saved.show3d ?? true });
+    // Defaults 2026-12-06: no 3D window (with 3-4 Gazebo drones it halves the simulation speed and take-offs
+    // failed), no auto camera window, no auto-stop: the same as the runs that worked; each is one click away.
+    this.sim3d = h('input', { type: 'checkbox', checked: saved.show3d ?? false });
+    // People standing in the arena, scattered over it (2026-12-04).
+    this.simPeople = h('input', { type: 'number', min: 1, max: 200, step: 1, value: saved.people ?? 50 });
     // Simulator engine (2026-11-12): Light = PX4's built-in physics and sensors (SIH): no Gazebo,
     // no GPU, any laptop, real EKF2 sensor fusion, QGC connects as to a real drone; 3D = Gazebo with
     // the 3D world and drone camera images (strong GPU). Only installed engines are offered.
     this.simEngine = h('select', { onchange: () => { this.simValues(); this.renderSim(); } },
       h('option', { value: 'sih', selected: (saved.engine || 'sih') === 'sih' }, 'Light — PX4 SIH (no Gazebo, any laptop)'),
       h('option', { value: 'gazebo', selected: saved.engine === 'gazebo' }, '3D — Gazebo (3D world + cameras, needs a GPU)'));
-    this.simCam = h('input', { type: 'checkbox', checked: saved.cameraOnMission ?? true });
+    this.simCam = h('input', { type: 'checkbox', checked: saved.cameraOnMission ?? false });
     // Stop PX4 SITL + Gazebo by itself once every mission ended and every drone is landed (server side).
-    this.simAuto = h('input', { type: 'checkbox', checked: true, onchange: e => api('/api/sim/auto_stop', { enabled: e.target.checked })
+    this.simAuto = h('input', { type: 'checkbox', checked: prefs.get('simAutoStop', false), onchange: e => { prefs.set('simAutoStop', e.target.checked); return api('/api/sim/auto_stop', { enabled: e.target.checked })
       .then(() => toast('Simulation auto-stop', e.target.checked ? 'On: the simulation stops 60 s after every mission has ended and all drones are landed.' : 'Off: stop the simulation yourself.', 'ok'))
-      .catch(err => { e.target.checked = !e.target.checked; toast('Auto-stop not changed', err.message, 'bad'); }) });
+      .catch(err => { e.target.checked = !e.target.checked; toast('Auto-stop not changed', err.message, 'bad'); }); } });
     this.simAutoBox = h('div');
     const setLoc = (lat, lon, what) => { this.simLat.value = (+lat).toFixed(6); this.simLon.value = (+lon).toFixed(6); toast('Arena location', `${what}: ${(+lat).toFixed(5)}, ${(+lon).toFixed(5)}`); };
     this.simStart = h('button', { class: 'btn primary', onclick: async () => { if (await this.startSim(!sim.status?.components?.px4)) this.overlay.open(true); } }, h('span', { html: icon('play') }), 'Start simulation');
@@ -128,6 +136,7 @@ export const page = {
       h('div', { class: 'sim-title' }, h('b', {}, 'Simulation arena'), h('span', { class: 'faint' }, '300 × 300 m · 50 people · 180 trees')),
       h('div', { class: 'fields', style: { marginTop: '8px' } },
         h('label', { class: 'field sim-n' }, 'Drones', this.simN, h('small', {}, '1 to 4, 20 m apart in the arena centre')),
+        h('label', { class: 'field sim-n' }, 'People in the arena', this.simPeople, h('small', {}, 'scattered over the whole arena (1 to 200)')),
         h('label', { class: 'field' }, 'Simulator', this.simEngine, this.simEngineNote = h('small', {}, '')),
         h('label', { class: 'field' }, 'Latitude', this.simLat), h('label', { class: 'field' }, 'Longitude', this.simLon)),
       h('div', { class: 'row', style: { marginTop: '6px', flexWrap: 'wrap' } },
@@ -158,7 +167,8 @@ export const page = {
   },
   simValues() {
     const lat = parseFloat(this.simLat.value), lon = parseFloat(this.simLon.value);
-    const v = { drones: +this.simN.value, lat, lon, show3d: this.sim3d.checked, cameraOnMission: this.simCam.checked, engine: this.simEngine?.value || 'sih' };
+    const v = { drones: +this.simN.value, lat, lon, show3d: this.sim3d.checked, cameraOnMission: this.simCam.checked, engine: this.simEngine?.value || 'sih',
+      people: Math.max(1, Math.min(200, Math.round(+this.simPeople.value || 50))) };
     prefs.set('simArena', v);
     return v;
   },
@@ -180,7 +190,11 @@ export const page = {
     if (!auto && running && !(await confirmDialog('Restart the simulation?', `The running simulation stops and starts again with ${v.drones} drone(s) at ${lat.toFixed(5)}, ${lon.toFixed(5)}.`, { ok: 'Restart' }))) return false;
     try {
       // The camera window opens later, when a mission that uses the camera starts (Upload & start).
-      await api('/api/sim/start', { drones: v.drones, home: [lat, lon, 0], show3d: v.engine === 'gazebo' && v.show3d, cameras: false, engine: v.engine });
+      // 3-4 Gazebo drones: no 3D window at start (halves the simulation speed on a laptop); open it later.
+      const heavy = v.engine === 'gazebo' && v.drones >= 3 && v.show3d;
+      await api('/api/sim/start', { drones: v.drones, home: [lat, lon, 0], show3d: v.engine === 'gazebo' && v.show3d && !heavy, cameras: false, engine: v.engine, people: v.people });
+      if (heavy) toast('3D window not opened', `With ${v.drones} Gazebo drones the 3D window halves the simulation speed. The simulation runs in the background; open the window any time with "3D window".`, 'warn', 12000);
+      api('/api/sim/auto_stop', { enabled: this.simAuto.checked }).catch(() => {});   // the operator's choice, every start
       this.simWasReady = false; this.simPaired = false; this.overlay?.setDrones(v.drones);
       if (!this.overlay?.isOpen) toast('Starting the simulation', `${v.drones} drone(s) at ${lat.toFixed(4)}, ${lon.toFixed(4)} — ${v.engine === 'sih' ? 'light simulator, about 30–60 s' : 'about 1–3 minutes'}.`, 'ok', 8000);
       refreshSim();
@@ -331,7 +345,8 @@ export const page = {
       : list.map(d => h('div', { class: 'row', style: { gap: '8px', alignItems: 'center', marginTop: '6px' } },
           h('span', { class: `dot ${d.fc_connected ? 'ok' : 'warn'}`, title: d.fc_connected ? 'flight controller connected' : 'flight controller not connected' }),
           h('b', {}, d.drone_id || 'drone'), h('span', { class: 'mono' }, d.address),
-          h('span', { class: 'faint' }, `system ${d.system_id ?? '?'} · ${d.siyi ? 'HM30 cable' : d.wired ? 'Ethernet' : 'Wi-Fi (bench only)'}`),
+          h('span', { class: 'faint' }, `system ${d.system_id ?? '?'} · ${d.siyi ? 'HM30 cable' : d.wired ? 'Ethernet' : 'Wi-Fi (bench only)'}`
+            + (d.also?.length ? ` · also at ${d.also.join(', ')}` : '')),
           h('button', { class: 'btn sm primary', style: { marginLeft: 'auto' }, onclick: () => this.useDrone(d) }, 'Connect'))));
   },
   async useDrone(d) {
@@ -362,7 +377,7 @@ export const page = {
   },
   showFieldLink() {
     const field = store.mode !== 'sim', udp = this.fieldLink === 'udp';
-    this.linkSeg.style.display = field ? '' : 'none';
+    this.linkSeg.style.display = field && features.has('serial') && features.has('network') ? '' : 'none';
     this.camBtn.style.display = field && udp ? '' : 'none';   // video needs the IP link
     this.linkSeg.querySelectorAll('button').forEach(b => b.classList.toggle('active', b.dataset.link === this.fieldLink));
     this.serialFields.style.display = field && !udp ? '' : 'none';
@@ -408,6 +423,99 @@ export const page = {
     // never reads the onboard computer's files, so the same steps work with a Pi over the radio.
     fill(this.simBox, []); this.simKey = null;
   },
+  // ---------- Nearby drones (2026-12-03): automatic discovery + pairing (AXP1, GCS server pairing_discovery) ----------
+  // The GCS keeps asking every drone on the open link and at the addresses below; drones paired with this GCS
+  // answer with their connection data and appear here with a Connect button. First time: the drone's panel PIN.
+  buildNearby() {
+    this.nbTarget = h('input', { placeholder: '192.168.144.20  or  192.168.144.255  or  IP:port',
+      onkeydown: e => { if (e.key === 'Enter') this.addTarget(); } });
+    this.nbTargets = h('div', { class: 'row', style: { flexWrap: 'wrap', gap: '6px', marginTop: '6px' } });
+    this.nbPin = h('input', { type: 'password', placeholder: 'panel PIN of the drone(s)', autocomplete: 'off', style: { maxWidth: '220px' },
+      onkeydown: e => { if (e.key === 'Enter') this.pairPin(); } });
+    this.nbPinBtn = h('button', { class: 'btn sm', onclick: () => this.pairPin() }, h('span', { html: icon('link') }), 'Pair');
+    this.nbAllBtn = h('button', { class: 'btn sm primary', onclick: () => this.connectAllFound() }, h('span', { html: icon('plus') }), 'Connect all available');
+    this.nbList = h('div', { style: { marginTop: '8px' } });
+    this.nbWho = h('small', { class: 'faint mono' });
+    const body = h('div', { class: 'nearby' },
+      h('div', { class: 'fields', style: { gridTemplateColumns: '1fr' } },
+        h('label', { class: 'field' }, 'Drone network addresses (HM30 / Ethernet)',
+          h('div', { class: 'row', style: { gap: '6px' } }, this.nbTarget, h('button', { class: 'btn sm', onclick: () => this.addTarget() }, h('span', { html: icon('plus') }), 'Add')),
+          h('small', {}, 'each drone\'s IP, IP:port, or the network\'s broadcast address — the open link (radio or UDP) is always asked too'))),
+      this.nbTargets, this.nbList,
+      h('div', { class: 'sep', style: { margin: '10px 0' } }),
+      h('div', { class: 'row', style: { gap: '8px', alignItems: 'center', flexWrap: 'wrap' } },
+        h('b', { style: { fontSize: '12.5px' } }, 'First time with a drone:'), this.nbPin, this.nbPinBtn,
+        h('small', { class: 'faint' }, 'the drone stores this GCS; afterwards it is found by itself. Adding a drone by hand with its token pairs it too.')));
+    return card({ title: 'Nearby drones', sub: 'found automatically on the link and the drone networks · connect with one click', ic: 'drone', accent: 'amber', cls: 'span-all',
+      right: h('div', { class: 'row', style: { gap: '8px', alignItems: 'center' } }, this.nbWho,
+        h('button', { class: 'btn sm ghost', title: 'Ask now', onclick: () => api('/api/pairing/discover', {}).then(() => setTimeout(() => this.loadNearby(true), 900)).catch(e => toast('Search', e.message, 'warn')), html: icon('refresh') })) }, body);
+  },
+  async loadNearby(force) {
+    const now = Date.now(); if (!force && now - (this.nbAt || 0) < 2000) return; this.nbAt = now;
+    try { this.nearby = await api('/api/pairing'); } catch (e) { fill(this.nbList, [h('p', { class: 'faint' }, 'Nearby drones: ' + e.message)]); return; }
+    this.renderNearby();
+  },
+  renderNearby() {
+    const n = this.nearby || { drones: [], targets: [] };
+    this.nbWho.textContent = n.gcs_name ? `this GCS: ${n.gcs_name} · ${n.gcs_id}` : '';
+    // Pairing results as toasts, once each.
+    for (const m of n.messages || []) { if (m.time > (this.nbSeen || 0)) { this.nbSeen = m.time; if (this.nbPrimed) toast('Drone paired', m.text, 'ok'); } }
+    this.nbPrimed = true;
+    const tKey = (n.targets || []).join('|');
+    if (tKey !== this.nbTKey) {
+      this.nbTKey = tKey;
+      fill(this.nbTargets, (n.targets || []).map(t => h('span', { class: 'badge', style: { gap: '6px' } }, h('span', { class: 'mono' }, t),
+        h('button', { class: 'btn sm ghost', style: { padding: '0 4px', minHeight: '0' }, title: 'Remove', onclick: () => this.setTargets((this.nearby.targets || []).filter(x => x !== t)) }, '✕'))));
+    }
+    const label = { available: ['Available — can connect', 'ok'], connected: ['Connected', 'ok'], not_paired: ['Not paired with this GCS', 'warn'] };
+    const rows = (n.drones || []).map(d => {
+      const [text, kind] = d.conflict ? ['ID in use: another token', 'bad'] : label[d.status] || [d.status, ''];
+      const via = d.via === 'link' ? (store.mode === 'sim' ? 'simulated link' : 'telemetry link') : d.via === 'udp' ? `${d.host}` : `link + ${d.host}`;
+      return h('tr', {},
+        h('td', {}, h('b', {}, d.drone_id)), h('td', { class: 'mono' }, d.system_id), h('td', { class: 'mono faint' }, via),
+        h('td', {}, badge(text, kind)), h('td', { class: 'mono faint' }, `${d.age_s.toFixed(0)} s`),
+        h('td', { style: { textAlign: 'right' } }, d.status === 'available'
+          ? h('button', { class: 'btn sm primary', onclick: e => this.connectFound(d, e.currentTarget) }, d.conflict ? 'Replace' : 'Connect') : null));
+    });
+    const avail = (n.drones || []).filter(d => d.status === 'available' && !d.conflict);
+    this.nbAllBtn.style.display = avail.length > 1 ? '' : 'none';
+    const empty = !n.enabled ? 'Discovery is off.'
+      : (n.link_open || (n.targets || []).length) ? 'Searching… drones answer within a few seconds once they are powered and on the link or network.'
+      : 'Open the telemetry link, or add a drone network address above, to search for drones.';
+    fill(this.nbList, rows.length
+      ? [h('table', { class: 'table' }, h('thead', {}, h('tr', {}, ...['Drone', 'SYS', 'Found via', 'Status', 'Heard', ''].map(x => h('th', {}, x)))), h('tbody', {}, ...rows)),
+         h('div', { class: 'row', style: { marginTop: '6px' } }, this.nbAllBtn)]
+      : [h('p', { class: 'faint', style: { margin: '6px 0' } }, empty)]);
+  },
+  async setTargets(targets) {
+    try { this.nearby = await api('/api/pairing/targets', { targets }); this.renderNearby(); }
+    catch (e) { toast('Address not saved', e.message, 'bad'); }
+  },
+  addTarget() {
+    const t = this.nbTarget.value.trim(); if (!t) return;
+    const list = [...(this.nearby?.targets || [])]; if (!list.includes(t)) list.push(t);
+    this.setTargets(list).then(() => { if ((this.nearby?.targets || []).includes(t)) this.nbTarget.value = ''; });
+  },
+  async pairPin() {
+    const pin = this.nbPin.value.trim(); if (!pin) { toast('Panel PIN', 'Enter the PIN shown on the drone\'s onboard panel.', 'warn'); return; }
+    this.nbPinBtn.classList.add('busy');
+    try { const r = await api('/api/pairing/pin', { pin }); this.nbPin.value = '';
+      toast('Pairing request sent', `Asked ${r.sent} link(s)/address(es). Drones with this PIN appear as Available in a few seconds.`, 'ok');
+      setTimeout(() => this.loadNearby(true), 1500); setTimeout(() => this.loadNearby(true), 4000); }
+    catch (e) { toast('Pairing not sent', e.message, 'bad'); } finally { this.nbPinBtn.classList.remove('busy'); }
+  },
+  async connectFound(d, btn) {
+    if (d.conflict && !(await confirmDialog(`Replace ${d.drone_id}?`, `The aircraft list already has ${d.drone_id} with another token. Use the drone that answered now?`, { ok: 'Replace' }))) return;
+    btn?.classList.add('busy');
+    try { const r = await api('/api/pairing/connect', { key: d.key });
+      toast(`${r.drone_id} connected`, `system ID ${r.system_id}${r.link_opened ? ` · link opened to ${r.link_opened}` : ''}`, 'ok'); this.loadNearby(true); return true; }
+    catch (e) { toast(`${d.drone_id} not connected`, e.message, 'bad', 9000); return false; } finally { btn?.classList.remove('busy'); }
+  },
+  async connectAllFound() {
+    const list = (this.nearby?.drones || []).filter(d => d.status === 'available' && !d.conflict);
+    let ok = 0; for (const d of list) if (await this.connectFound(d)) ok++;
+    toast('Connect all', `${ok} of ${list.length} drone(s) connected.`, ok === list.length ? 'ok' : 'warn');
+  },
   /** Networks card (2026-11-20): every network on this laptop with a plain name, which one carries the drone
    *  telemetry, and which devices on the drone's SIYI network answer. Field mode only; refreshed every 5 s. */
   networksCard() {
@@ -426,17 +534,47 @@ export const page = {
       h('td', { class: 'mono' }, i.device + (i.connection ? ` · ${i.connection}` : '')),
       h('td', { class: 'mono' }, i.addresses.join(', ') || '—'),
       h('td', { class: 'mono' }, i.up ? (i.speed_mbps ? `${i.speed_mbps} Mbit/s` : 'up') : 'no link')));
-    const devRows = d.devices.map(x => h('tr', {},
-      h('td', {}, h('span', { class: `dot ${x.ms != null ? 'ok' : 'bad'}` }), ' ', h('b', {}, x.name), mark(x.telemetry)),
-      h('td', { class: 'mono' }, x.ip), h('td', { class: 'faint' }, x.detail),
-      h('td', { class: 'mono' }, x.ms != null ? `${x.ms} ms` : d.siyi_up ? 'no answer' : '—')));
     const tbl = (head, rows) => h('table', { class: 'tbl' }, h('thead', {}, h('tr', {}, ...head.map(t => h('th', {}, t)))), h('tbody', {}, ...rows));
     fill(this.netBody, [
       h('div', { class: 'kicker' }, 'This laptop'), tbl(['Network', 'Interface', 'Address', 'Link'], ifRows),
       d.telemetry?.via ? h('p', { class: 'faint' }, 'Drone telemetry via ' + d.telemetry.via) : null,
-      h('div', { class: 'kicker', style: { marginTop: '10px' } }, 'Drone network (SIYI, 192.168.144.x)'),
-      d.siyi_up ? tbl(['Device', 'Address', 'What it is', 'Answers'], devRows)
-        : h('p', { class: 'faint' }, 'Not reachable: the laptop has no working link to the HM30 ground unit (cable, HM30 power, or Ethernet profile "siyi").')]);
+      ...this.ethernetView(d.ethernet, mark, tbl, d.telemetry),
+      ...this.fcView(tbl)]);
+  },
+  /** Flight controller, shown apart (2026-12-10, user): it is on the drone only, wired to the drone computer and
+   *  talking micro XRCE-DDS; never on the laptop's network. Its state comes from each drone's own report. */
+  fcView(tbl) {
+    const drones = store.fleet || [];
+    if (!drones.length) return [];
+    return [h('div', { class: 'kicker', style: { marginTop: '12px' } }, 'Flight controller (on the drone only)'),
+      tbl(['Drone', 'Flight controller link', 'State'], drones.map(dr => {
+        const fc = linksOf(dr).fc || {}, st = fc.status || {}, ok = !!st.nav;
+        return h('tr', {},
+          h('td', {}, h('span', { class: `dot ${ok ? 'ok' : isFresh(dr) ? 'bad' : 'warn'}` }), ' ', h('b', {}, dr.label || dr.drone_id)),
+          h('td', { class: 'faint' }, 'PX4 192.168.1.10 ⇄ drone computer 192.168.1.50 : UDP 8888 (micro XRCE-DDS) — Ethernet inside the drone, not reachable from this laptop'),
+          h('td', { class: 'mono' }, !isFresh(dr) ? 'drone not reporting' : ok ? `connected · ${st.nav}${st.arming ? ' · ' + st.arming : ''}` : 'NO DATA from the flight controller'));
+      }))];
+  },
+  /** Every device on each wired network with a link (2026-12-09): found by the GCS's background scan, named from
+   *  the known AERIXIS addresses, the services they offer, their host name and their network card's maker. */
+  ethernetView(e, mark, tbl, telemetry) {
+    if (!e) return [];
+    const host = telemetry?.type === 'udp' ? String(telemetry.target || '').split(':')[0] : '';
+    const at = e.at ? new Date(e.at * 1000).toLocaleTimeString([], { hour12: false }) : null;
+    const head = h('div', { class: 'kicker', style: { marginTop: '12px' } }, 'Devices on the Ethernet cable',
+      h('span', { class: 'faint', style: { marginLeft: '8px', textTransform: 'none', letterSpacing: 0 } },
+        e.scanning ? 'scanning…' : at ? `scanned ${at} · every 30 s and when the network changes` : ''));
+    if (!e.networks.length) return [head, h('p', { class: 'faint' }, e.scanning ? 'Looking for devices on the cable…'
+      : 'No Ethernet cable with a link: plug in the HM30 (best with the USB-C LAN adapter).')];
+    return [head, ...e.networks.flatMap(n => [
+      h('div', { class: 'faint', style: { margin: '6px 0 2px' } }, h('b', {}, n.label), ` · ${n.device} · ${n.network}`,
+        n.note ? ` · ${n.note}` : '', ` · ${n.devices.filter(x => !x.missing).length} device(s)`),
+      n.devices.length ? tbl(['Device', 'Address', 'What it is', 'Network card (maker · MAC)', 'Answers'], n.devices.map(x => h('tr', {},
+        h('td', {}, h('span', { class: `dot ${x.ms != null ? 'ok' : x.missing ? 'bad' : 'warn'}` }), ' ', h('b', {}, x.name), mark(x.ip === host)),
+        h('td', { class: 'mono' }, x.ip), h('td', { class: 'faint' }, x.detail || '—'),
+        h('td', { class: 'mono faint' }, [x.vendor, x.mac].filter(Boolean).join(' · ') || '—'),
+        h('td', { class: 'mono' }, x.ms != null ? `${x.ms} ms` : x.missing ? 'missing' : 'seen, no ping'))))
+        : h('p', { class: 'faint' }, 'No device answered on this cable.')])];
   },
   /** Link quality readout: bar, percentage, packets lost of received in the window. */
   lqView(q, systems) {
@@ -454,14 +592,17 @@ export const page = {
     const st = s.state || {}, t = st.traffic || {}, conn = st.connection || {}, up = linkUp(), drones = s.fleet;
     this.camBtn.sync();
     this.loadNetworks();
+    this.loadNearby();
+    this.moreLinks.update(st);
     this.autoFind(linkUp());
-    if (!this.linkSynced && store.mode !== 'sim' && (conn.type === 'udp' || conn.type === 'serial')) {
+    // Only an open link: a closed one says "Disconnected", and 127.0.0.1 was the simulation's.
+    if (!this.linkSynced && store.mode !== 'sim' && (conn.type === 'serial' || (conn.type === 'udp' && /^(?!127\.)\d+(\.\d+){3}:\d+$/.test(conn.target || '')))) {
       this.linkSynced = true;
       if (conn.type !== this.fieldLink) this.setFieldLink(conn.type, true);
       if (conn.type === 'udp' && conn.target) { const [host, port] = conn.target.split(':'); this.ethHost.value = host; if (port) this.ethPort.value = port; if (conn.listen_port) this.ethListen.value = conn.listen_port; }
     }
     // Radio capacity: 10 bits per byte on a UART; UDP has none worth showing.
-    const capacity = conn.type === 'serial' && conn.baud ? conn.baud / 10 / 1024 : null;
+    const capacity = conn.type === 'serial' && conn.baud && !(st.links || []).length ? conn.baud / 10 / 1024 : null;
     const load = capacity ? Math.round(100 * ((t.rx_rate || 0) + (t.tx_rate || 0)) / capacity) : null;
     fill(this.linkStatus, [
       h('dt', {}, 'State'), h('dd', {}, h('span', { class: 'row', style: { justifyContent: 'flex-end', gap: '6px' } }, h('span', { class: `dot ${up ? 'ok' : s.stateOk ? 'warn' : 'bad'}` }), up ? 'heartbeat OK' : s.stateOk ? 'no heartbeat' : 'GCS server offline')),
@@ -505,7 +646,7 @@ export const page = {
     for (const id of [...this.rows.keys()]) if (!drones.some(d => d.drone_id === id)) this.rows.delete(id);
     if (!this.tableEl) { this.tbody = h('tbody'); this.tableEl = h('table', { class: 'table' }, h('thead', {}, h('tr', {}, ...['Aircraft', 'SYS', 'Onboard', 'Core', 'PX4', 'Age', ''].map(x => h('th', {}, x)))), this.tbody); }
     fill(this.tbody, rows);
-    const none = store.mode === 'sim' ? 'The simulated drones appear here by themselves once the simulation is ready.' : 'No aircraft yet — add one with its pairing token below.';
+    const none = store.mode === 'sim' ? 'The simulated drones appear here by themselves once the simulation is ready.' : 'No aircraft yet — connect one from Nearby drones, or add it with its pairing token below.';
     if (!this.noneEl) this.noneEl = h('p', { class: 'muted', style: { margin: '4px 0' } });
     this.noneEl.textContent = none;
     fill(this.table, [drones.length ? this.tableEl : this.noneEl]);

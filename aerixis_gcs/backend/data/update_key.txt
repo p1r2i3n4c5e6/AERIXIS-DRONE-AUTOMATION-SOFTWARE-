@@ -1,0 +1,3 @@
+# Public halves of the AERIXIS update keys (tools/make_feed.py keys). Not secret.
+stable 5e8f3c3434778f3c1a119617dcea8257f0dd7669cdbf502912db54280000c96d
+test 93f00eb00b092709ae04eec9c5ed038b3b1d2b330dd0e20476f5e0dea08480d3

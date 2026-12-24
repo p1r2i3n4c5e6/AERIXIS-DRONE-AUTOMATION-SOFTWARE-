@@ -5,33 +5,22 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>AERIXIS Mission Control</title>
   <meta name="description" content="AERIXIS ground control for flood-rescue drone swarms: connect, check, plan, upload, fly and review.">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;600&family=IBM+Plex+Mono:wght@400;600&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/ui/css/fonts.css?v=1">
   <link rel="icon" type="image/svg+xml" href="/ui/brand/aerixis-icon.svg">
   <link rel="icon" type="image/png" sizes="512x512" href="/ui/brand/aerixis-icon-512.png">
   <link rel="apple-touch-icon" href="/ui/brand/aerixis-icon-512.png">
   <meta name="theme-color" content="#0B2347">
   <link rel="stylesheet" href="/vendor/leaflet.css">
-  <link rel="stylesheet" href="/ui/css/gcs.css?v=29">
+  <link rel="stylesheet" href="/vendor/maplibre-gl.css">
+  <link rel="stylesheet" href="/ui/css/gcs.css?v=48">
   <link rel="stylesheet" href="/ui/css/hallmark.css?v=6">
   <link rel="stylesheet" href="/ui/css/copilot.css?v=2">
   <link rel="stylesheet" href="/ui/css/splash.css?v=1">
-  <script>
-    // Apply the saved theme before first paint so the page never flashes.
-    // Appearance (appearance.js): mode light / dark / midnight / system, accent multi or one colour.
-    try {
-      const d = document.documentElement, a = JSON.parse(localStorage.getItem('as2gcs.appearance')) || {};
-      let m = a.mode || JSON.parse(localStorage.getItem('as2gcs.theme')) || 'system';
-      if (m === 'system') m = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
-      d.dataset.theme = m === 'light' ? 'light' : 'dark';
-      if (m === 'midnight') d.dataset.shade = 'midnight';
-      const moved = JSON.parse(localStorage.getItem('as2gcs.hallmarkMoved') || 'false');
-      const acc = !a.accent || (!moved && a.accent === 'multi') ? 'hallmark' : a.accent;
-      if (acc === 'hallmark' || acc === 'multi') d.dataset.accent = acc;
-      else { d.dataset.accent = 'single'; d.style.setProperty('--theme-accent', acc); }
-    } catch (e) { document.documentElement.dataset.theme = 'light'; }
-  </script>
+  <link rel="stylesheet" href="/ui/css/btstudio.css?v=1">
+  <link rel="stylesheet" href="/ui/css/pro.css?v=5">
+  <link rel="stylesheet" href="/ui/css/shell.css?v=3">
+  <link rel="stylesheet" href="/ui/css/office.css?v=1">
+  <script src="/ui/js/boot.js?v=1"></script>
 </head>
 <body>
   <!-- Loading splash: first thing on screen, removed by ui/js/splash.js once the app is ready. -->
@@ -58,22 +47,30 @@
     <aside class="side">
       <div class="side-head">
         <button class="brand" id="brand" title="About AERIXIS">
-          <img class="brand-logo" src="/ui/brand/aerixis-logo-dark.svg" alt="AERIXIS" width="140" height="33">
+          <img class="brand-logo" src="/ui/brand/aerixis-logo-dark.svg" alt="AERIXIS" width="122" height="29">
         </button>
         <button class="side-menu-btn" id="side-menu-btn" aria-label="Hide or show the menu"></button>
       </div>
-      <nav id="steps"></nav>
+      <div class="side-scroll">
+        <p class="nav-label">Mission</p>
+        <nav id="steps" aria-label="Mission"></nav>
+        <p class="nav-label">Tools</p>
+        <nav class="nav-list" id="tools" aria-label="Tools"></nav>
+        <p class="nav-label">System</p>
+        <nav class="nav-list" id="system" aria-label="System"></nav>
+      </div>
       <div class="side-foot" id="foot"></div>
-      <div id="flight-controls"></div>
+      <div id="account-chip"></div>
     </aside>
     <div class="side-scrim" id="side-scrim"></div>
     <main class="main">
       <header class="topbar">
         <button class="icon-btn menu-btn" id="menu-btn" aria-label="Show or hide the menu"></button>
-        <div class="crumbs"><small id="crumb-step"></small><h1 id="crumb-title"></h1></div>
-        <div class="top-spacer"></div>
-        <span class="pill" id="mode-pill"></span>
-        <span class="pill" id="status-pill"></span>
+        <div class="crumbs"><h1 id="crumb-title"></h1><small id="crumb-step"></small></div>
+        <button class="finder" id="finder" aria-label="Search and commands"></button>
+        <button class="update-chip" id="update-chip" hidden></button>
+        <span class="pill" id="mode-pill" data-needs="simulation"></span>
+        <button class="pill" id="status-pill"></button>
         <button class="btn em-btn" id="em-btn" title="Emergency: return to launch or land one or all aircraft"></button>
         <button class="icon-btn bell" id="bell" aria-label="Notifications"><span class="count" id="bell-count"></span></button>
         <button class="icon-btn" id="theme" aria-label="Appearance"></button>
@@ -84,10 +81,12 @@
         </section>
       </header>
       <div class="page-wrap" id="page-wrap"><div id="pages"></div></div>
+      <footer class="flightbar" aria-label="Flight controls"><div class="watch-note" id="watch-note"></div><div id="flight-controls"></div></footer>
     </main>
   </div>
   <div class="toasts" id="toasts" aria-live="polite"></div>
-  <script src="/vendor/leaflet.js" onerror="window.AerixisSplash && AerixisSplash.step('maps', 'warn', 'map library missing')"></script>
-  <script type="module" src="/ui/js/main.js?v=40" onerror="window.AerixisSplash && AerixisSplash.fail('The interface could not start', 'ui/js/main.js did not load from the GCS server.')"></script>
+  <script src="/vendor/leaflet.js"></script>
+  <script src="/vendor/maplibre-gl.js"></script>
+  <script type="module" src="/ui/js/main.js?v=44"></script>
 </body>
 </html>

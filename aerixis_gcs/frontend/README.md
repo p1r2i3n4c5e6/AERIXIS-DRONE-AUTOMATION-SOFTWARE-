@@ -1,18 +1,3 @@
-## GUI 3 (2026-11-13): React + three.js, designed with Hallmark
-
-`gui3/` (Vite project; served from `gui3/dist` at `/gui3/`). Hallmark theme Console: graphite surfaces in three steps,
-hairline panels, Host Grotesk for text, Atkinson Hyperlegible Mono for every measured value, amber for people,
-cool blue for drones; motion only when something changes (rotors turn while armed, drones glide to their newest
-position; both stop with "reduce motion"). Shell: sidebar of destinations (menu under 60rem), page in the URL hash.
-`src/api.js` = the same API calls GUI 1 makes; `src/three/Arena.jsx` = the 3D arena; `src/pages/` = one file per page.
-Every data region has loading, empty, error and full states. Drone name tags are plain DOM placed from the 3D camera
-(drei's `<Html>` stayed empty with React 19).
-
-Plan page (GUI 3): `src/gui1.js` loads GUI 1's own modules from `/ui/js/` at run time (mission catalogue, option
-ranges, KML and drawing helpers, the shared store), so both GUIs plan the same thing with the same saved settings.
-The planned trees go to sessionStorage `as2gcs.assigned`; "Review in Upload (GUI 1)" opens GUI 1's Upload in the same
-tab, which reads them. Do not rename those GUI 1 exports without updating GUI 3. Lane colours: `--color-series-1..6`.
-
 # AERIXIS Mission Control — 6-step interface (revised 2026-10-22)
 
 `index.html` is the interface (`ui/css/gcs.css`, `ui/js/*.js`, plain ES modules, no build step). `classic.html`
@@ -125,7 +110,7 @@ gateways sit behind `sitl_radio_hub.py` (one multipoint radio, `--stats` prints 
 
 ## Main project integration
 
-The complete interface is installed in `/home/prince/custom_gcs/web`. The existing `start_gcs.sh` launcher runs the original `server.py`, which serves this folder and the existing API together at `http://localhost:8765`. Launch from the main project with `bash start_gcs.sh`, then refresh the browser. Port 8876 was a static design preview; use port 8765 for backend-connected operation. No separate frontend server or build step is needed to run the checked-in GUI.
+The complete interface is installed in `$HOME/custom_gcs/web`. The existing `start_gcs.sh` launcher runs the original `server.py`, which serves this folder and the existing API together at `http://localhost:8765`. Launch from the main project with `bash start_gcs.sh`, then refresh the browser. Port 8876 was a static design preview; use port 8765 for backend-connected operation. No separate frontend server or build step is needed to run the checked-in GUI.
 
 `index.html` loads the bundled interface and all display modules. `css/crystal.css` is the final visual layer: black/navy navigation, pale workspaces, translucent glass cards, deeper multicolor edges and readable headings. It overrides the earlier palette layers. Existing controls retain their command handlers; fleet execution, link activity, notifications and map presentation receive data from the existing refresh paths.
 

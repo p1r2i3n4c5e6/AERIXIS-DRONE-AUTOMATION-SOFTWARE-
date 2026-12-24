@@ -22,7 +22,8 @@ export const BUILTIN_FEATURES = {
 };
 
 export const catalog = {
-  builtin: new Map(Object.entries(BUILTIN_FEATURES)), custom: [], loaded: false, error: '',
+  // trees: BT Studio trees saved on this GCS (2026-12-04), flown with template 'studio'.
+  builtin: new Map(Object.entries(BUILTIN_FEATURES)), custom: [], trees: [], loaded: false, error: '',
   listeners: new Set(),
   emit() { this.listeners.forEach(fn => { try { fn(); } catch (e) { console.error(e); } }); },
 };
@@ -33,11 +34,19 @@ export async function loadMissions() {
     for (const b of c.builtin || []) catalog.builtin.set(b.id, b.features);
     catalog.custom = c.custom || []; catalog.error = c.error || ''; catalog.loaded = true;
   } catch (e) { catalog.error = e.message; }
+  try { catalog.trees = (await api('/api/trees')).trees || []; } catch { catalog.trees = []; }
   catalog.emit();
   return catalog;
 }
 
 export const isCustom = id => /^c_[0-9a-f]{12}$/.test(String(id || ''));
+export const isStudio = id => /^t_[0-9a-f]{12}$/.test(String(id || ''));
+export const treeById = id => catalog.trees.find(t => t.id === id) || null;
+/** What a studio tree needs on board, read from its nodes and blocks. */
+export function studioNeeds(xml = '') {
+  return { camera: /<(HumanDetected|ApproachOverhead|GeotagOverhead|OrbitTarget|TrackTarget|TrackPerson|DropPayload|SearchCameraPose|SearchAreaFilter|WatchMyStation)\b/.test(xml),
+    gnss: /<GeotagOverhead\b/.test(xml), payload: /<(DropPayload|DropAtTarget|ReleasePayload)\b/.test(xml) };
+}
 export const customById = id => catalog.custom.find(m => m.id === id) || null;
 
 /** Feature spec of the selected mission (built-in or custom). */
@@ -56,12 +65,14 @@ export function setEmergencyAction(action, id = store.missionType) { prefs.set('
 
 /** What the selected mission needs onboard, for readiness: camera only when it detects people. */
 export function needs(id = store.missionType) {
+  if (isStudio(id)) { const t = treeById(id), n = studioNeeds(t?.xml); return { known: !!t, ...n, emergency: emergencyAction(id) }; }
   const f = currentFeatures(id);
   return { known: !!f, camera: !!f?.detect, gnss: !!f?.geotag, payload: !!f?.drop, emergency: emergencyAction(id) };
 }
 
 export function missionName(id = store.missionType) {
   if (isCustom(id)) return customById(id)?.name || 'custom mission';
+  if (isStudio(id)) return treeById(id)?.name || 'behaviour tree';
   return { human_track_rtl: 'M1 Track & target', human_orbit: 'M2 Orbit person', human_geotag_resume: 'M3 Geotag & resume',
     human_geotag_drop_resume: 'M4 Geotag + drop', swarm_coverage: 'M5 Swarm coverage' }[id] || id;
 }

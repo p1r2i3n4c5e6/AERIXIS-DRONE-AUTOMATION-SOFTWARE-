@@ -16,7 +16,7 @@ The updated glass interface is installed in `web/` and uses this same launcher a
 
 1. **Start the GCS**:
    ```bash
-   cd /home/prince/custom_gcs
+   cd $HOME/custom_gcs
    bash start_gcs.sh
    ```
 

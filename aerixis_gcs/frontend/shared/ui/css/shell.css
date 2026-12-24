@@ -1,0 +1,150 @@
+/* GUI 1 shell (2026-12-24): menu on the left in three groups, top bar with search and link state, flight bar at the bottom.
+   Operations "full window" (page-live.js) still slides the menu and the top bar away and takes the flight bar with it. */
+
+/* ---------- menu ---------- */
+.app{grid-template-columns:228px minmax(0,1fr)}
+.side{overflow:hidden}
+.side-head{display:flex;align-items:center;gap:6px;margin:0;padding:0 10px 0 14px;height:56px;flex:none;border-bottom:1px solid var(--color-side-line)}
+.brand{flex:1;min-width:0;margin:0;padding:8px 4px;border:0}
+.brand-logo{width:122px}
+.side-menu-btn{flex:none;color:var(--color-side-ink-2)}
+.side-scroll{flex:1;min-height:0;overflow:hidden auto;padding:4px 0 10px;scrollbar-width:thin;scrollbar-color:var(--color-side-line) transparent;position:relative}
+.nav-label{margin:0;padding:14px 18px 6px;font-size:11px;color:var(--color-side-ink-2)}
+.side #steps,.side .nav-list{display:flex;flex-direction:column;gap:1px;padding:0 8px;position:relative}
+.side .step{grid-template-columns:28px minmax(0,1fr) auto;gap:8px;height:36px;padding:0 8px 0 4px!important;margin:0;border:0;border-radius:var(--radius-input);background:none;box-shadow:none;isolation:isolate}
+.side .step::before{display:none}
+.side .step b{font-size:13.5px;font-weight:500;color:var(--color-side-ink-2);transition:color var(--dur-micro);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.side .step:hover{background:color-mix(in srgb,var(--color-side-2) 60%,transparent)}
+.side .step:hover b{color:var(--color-side-ink)}
+.side .step.active{background:none}
+.side .step.active b{color:var(--color-side-ink);font-weight:600}
+.side .step .step-ic{width:28px;height:28px;color:var(--color-side-ink-2);z-index:1}
+.side .step .step-ic svg{width:18px;height:18px}
+.side .step.active .step-ic{color:var(--color-side-accent)}
+.side .step .tick{width:auto;height:auto;color:transparent}
+.side .step .tick svg{width:13px;height:13px}
+.side .step.done .tick{color:var(--color-ok)}
+:root:not([data-theme=dark]) .side .step.done .tick{color:#4BD39A}
+.side .oc-step{margin:0;border:0}
+.side .oc-step::before{display:none}
+.side .oc-step .tick{color:var(--color-side-ink-2);opacity:.6}
+.side .step:focus-visible{outline-offset:-2px;outline-color:var(--color-side-accent)}
+/* The marker of the current page slides from entry to entry. */
+.nav-marker{position:absolute;left:8px;right:8px;top:0;height:36px;border-radius:var(--radius-input);background:var(--color-side-2);pointer-events:none;
+  transform:translateY(var(--y,0px));transition:transform .32s var(--ease-out),opacity .2s;opacity:0}
+.nav-marker::before{content:"";position:absolute;left:-8px;top:8px;bottom:8px;width:3px;border-radius:0 3px 3px 0;background:var(--color-side-accent)}
+.nav-marker.on{opacity:1}
+/* Mission steps hang on one line: it fills as steps are done. */
+.side #steps::before{content:"";position:absolute;left:25px;top:18px;bottom:18px;width:2px;background:var(--color-side-line)}
+.side #steps::after{content:"";position:absolute;left:25px;top:18px;width:2px;height:calc((100% - 36px)*var(--done,0));background:var(--color-side-accent);transition:height .5s var(--ease-out)}
+.side #steps .step-ic{background:var(--color-side);border-radius:50%}
+.side #steps .step.active .step-ic{background:var(--color-side-2)}
+.side .nav-count{background:var(--color-side-2);color:var(--color-side-ink-2)}.side .nav-count.new{background:var(--color-side-accent);color:#04211F}
+
+.side .side-foot{margin:0;padding:8px 18px 6px;gap:2px;border-top:1px solid var(--color-side-line);flex:none}
+.side .side-foot small{color:var(--color-side-ink-2);font-size:11.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.side-links{display:flex;gap:10px;font-size:11.5px}
+.side .side-foot .side-link{margin:0;color:var(--color-side-ink-2)!important;font-size:11.5px}
+.side .side-foot .side-link:hover{color:var(--color-side-ink)!important}
+#account-chip{flex:none;padding:6px 8px 10px}
+.me{display:grid;grid-template-columns:30px minmax(0,1fr) 16px;gap:9px;align-items:center;width:100%;padding:6px 8px 6px 6px;border:0;border-radius:var(--radius-input);background:none;color:var(--color-side-ink);text-align:left;cursor:pointer}
+.me:hover{background:var(--color-side-2)}
+.me b{display:block;font-size:12.5px;font-weight:600;line-height:1.25;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.me small{display:block;font-size:11px;color:var(--color-side-ink-2);line-height:1.3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.me svg{width:15px;height:15px;color:var(--color-side-ink-2)}
+.avatar{width:30px;height:30px;border-radius:50%;display:grid;place-items:center;flex:none;font:600 12px/1 var(--font-body);color:#fff;background:var(--av,#2C5AA0)}
+.avatar svg{width:16px;height:16px;color:inherit}
+.avatar.none{background:var(--color-side-2);color:var(--color-side-ink-2)}
+
+/* ---------- top bar ---------- */
+.topbar{gap:8px;padding:0 16px 0 20px;background:var(--color-surface)}
+.crumbs{gap:9px;min-width:0}
+.crumbs h1{font-size:15px;white-space:nowrap}
+.crumbs small{font-size:12px;white-space:nowrap;order:2;color:var(--color-ink-3)}
+.finder{display:flex;align-items:center;gap:8px;height:32px;width:min(300px,24vw);margin:0 auto;padding:0 6px 0 10px;border-radius:var(--radius-input);border:1px solid var(--color-line);background:var(--color-well);color:var(--color-ink-3);font-size:12.5px;cursor:pointer;transition:border-color var(--dur-micro),background-color var(--dur-micro)}
+.finder:hover{border-color:color-mix(in srgb,var(--color-accent) 50%,var(--color-line));color:var(--color-ink-2)}
+.finder svg{width:15px;height:15px;flex:none}
+.finder span{flex:1;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.topbar .top-spacer{display:none}
+.topbar .icon-btn{width:32px;height:32px}
+.bars{display:inline-flex;align-items:flex-end;gap:2px;height:12px}
+.bars i{width:3px;border-radius:1px;background:color-mix(in srgb,var(--color-ink-3) 40%,transparent);transition:background-color var(--dur-short)}
+.bars i:nth-child(1){height:4px}.bars i:nth-child(2){height:7px}.bars i:nth-child(3){height:9px}.bars i:nth-child(4){height:12px}
+.bars[data-n="1"] i:nth-child(-n+1),.bars[data-n="2"] i:nth-child(-n+2),.bars[data-n="3"] i:nth-child(-n+3),.bars[data-n="4"] i{background:var(--b,var(--color-ok))}
+#status-pill{font-variant-numeric:tabular-nums;white-space:nowrap}
+.update-chip{display:inline-flex;align-items:center;gap:7px;height:30px;padding:0 11px;border-radius:var(--radius-input);border:1px solid color-mix(in srgb,var(--color-accent) 45%,transparent);background:var(--color-accent-wash);color:var(--color-accent);font-weight:600;font-size:12.5px;cursor:pointer;white-space:nowrap}
+.update-chip[hidden]{display:none}
+.update-chip svg{width:14px;height:14px}
+.update-chip:hover{border-color:var(--color-accent)}
+.em-btn{height:32px;background:var(--color-surface);border-color:var(--color-bad);color:var(--color-bad)}
+.em-btn:hover:not(:disabled){background:var(--color-bad);color:#fff}
+:root[data-theme=dark] .em-btn:hover:not(:disabled){color:#1B0507}
+
+/* ---------- flight bar ---------- */
+.flightbar{flex:none;border-top:1px solid var(--color-line);background:var(--color-surface);padding:8px 16px;overflow-x:auto;scrollbar-width:none}
+.flightbar:not(:has(.fc-btn)),.app.ops-full .flightbar{display:none}
+.flightbar #flight-controls{padding:0}
+.flightbar .side-div{display:none}
+.flightbar .fc-group{margin:0}
+.flightbar .fc-grid{display:flex;gap:6px;min-width:max-content}
+.flightbar .fc-btn,.flightbar .fc-btn.fc-half,.flightbar .fc-btn.fc-wide{--fc:var(--color-ink-2);display:inline-flex;align-items:center;gap:7px;width:auto;height:34px;padding:0 12px;border-radius:var(--radius-input);
+  border:1px solid var(--color-line);background:var(--color-raised);color:var(--color-ink);font-size:12.5px;font-weight:600;transition:border-color var(--dur-micro),background-color var(--dur-micro)}
+.flightbar .fc-btn:hover{background:var(--color-well);border-color:color-mix(in srgb,var(--fc) 60%,var(--color-line))}
+.flightbar .fc-btn .fc-ic{color:var(--fc)!important}
+.flightbar .fc-btn .fc-ic svg{width:15px;height:15px}
+.flightbar .fc-btn.fc-safety{--fc:var(--color-ok);min-width:138px;justify-content:flex-start}
+.flightbar .fc-btn.fc-safety.is-ready{--fc:var(--color-warn);border-color:var(--color-warn);background:color-mix(in srgb,var(--color-warn) 12%,var(--color-raised))}
+.flightbar .fc-btn.fc-warn{--fc:var(--color-warn)}
+.flightbar .fc-btn.fc-danger{--fc:var(--color-bad)}
+.flightbar .fc-btn.fc-mode{--fc:var(--color-accent)}
+.flightbar .fc-btn.fc-ai{--fc:var(--color-ink-3)}
+.flightbar .fc-btn.fc-ai.is-on{--fc:var(--color-accent);border-color:var(--color-accent)}
+.flightbar .fc-btn.fc-ai.is-mixed{--fc:var(--color-warn)}
+.flightbar .fc-btn.fc-kill{--fc:#fff;margin-left:auto;border-color:#B4232D;background:#B4232D;color:#fff;font-weight:700;letter-spacing:.02em}
+/* Always in sight: on a narrow window the other buttons slide under it. */
+.flightbar .fc-btn.fc-kill{position:sticky;right:0;z-index:2;box-shadow:0 0 0 9px var(--color-surface),10px 0 0 9px var(--color-surface)}
+.flightbar .fc-btn.fc-kill:hover{background:#D12F3A;border-color:#D12F3A}
+.flightbar .fc-grid{width:100%}
+/* On a device that may only watch, the bar says so instead of offering buttons that are refused. */
+.watch-note{display:none;align-items:center;gap:10px;font-size:12.5px;color:var(--color-ink-2)}
+.watch-note svg{width:16px;height:16px;color:var(--color-ink-3)}
+:root[data-role=observer] .flightbar .watch-note{display:flex}
+:root[data-role=observer] .flightbar #flight-controls{display:none}
+
+/* ---------- rail (menu folded) ---------- */
+@media (min-width:861px){
+  .app.side-collapsed{grid-template-columns:60px minmax(0,1fr)}
+  .side-collapsed .side-head{flex-direction:row;justify-content:center;margin:0;padding:0}
+  .side-collapsed .side #steps,.side-collapsed #steps,.side-collapsed .nav-list{padding:0 8px}
+  .side-collapsed .nav-label{display:block;height:1px;margin:10px 14px;padding:0;overflow:hidden;background:var(--color-side-line);color:transparent}
+  .side-collapsed .nav-label:first-child{display:none}
+  .side-collapsed .side .step,.side-collapsed .step{grid-template-columns:1fr;justify-items:center;padding:0!important}
+  .side-collapsed .step>span:not(.step-ic):not(.nav-count),.side-collapsed .side-foot,.side-collapsed .me>:not(.avatar){display:none}
+  .side-collapsed .side #steps::before,.side-collapsed .side #steps::after{left:29px}
+  .side-collapsed .me{grid-template-columns:1fr;justify-items:center;padding:6px 0}
+  .side-collapsed .step>.nav-count:not(:empty){display:inline-grid}
+  .side-collapsed .nav-count{position:absolute;right:2px;top:2px;min-width:15px;height:15px;font-size:9.5px}
+  .side-collapsed .flightbar .fc-text{display:inline}
+  .side-collapsed .flightbar .fc-grid{display:flex}
+}
+
+/* ---------- smaller screens ---------- */
+@media (max-width:1320px){.finder{width:150px}.finder span{display:none}.finder{width:auto;margin-left:auto}#mode-pill{display:none}}
+@media (max-width:1240px){          /* all flight buttons beside the kill switch, not under it */
+  .flightbar{padding:8px 12px}
+  .flightbar .fc-grid{gap:4px}
+  .flightbar .fc-btn,.flightbar .fc-btn.fc-half,.flightbar .fc-btn.fc-wide{padding:0 8px;gap:5px}
+  .flightbar .fc-btn.fc-safety{min-width:120px}
+}
+@media (max-width:1120px){.crumbs small{display:none}#status-pill .more{display:none}}
+@media (max-width:860px){
+  .app{grid-template-columns:1fr}
+  .side{width:264px}
+  .finder kbd{display:none}
+  .update-chip span{display:none}
+  .topbar{padding:0 10px}
+  .flightbar{padding:8px 10px}
+  .toasts,.copilot.cp2{bottom:72px}
+}
+@media (max-width:560px){.crumbs{display:none}#status-pill{max-width:none;overflow:visible}#status-pill .num{display:none}.em-btn{padding:0 9px}}
+@media (max-height:760px) and (min-width:861px){.side .step{height:32px}.nav-marker{height:32px}.nav-marker::before{top:7px;bottom:7px}.nav-label{padding-top:9px}.side #steps::before,.side #steps::after{top:16px}.side #steps::before{bottom:16px}.side #steps::after{height:calc((100% - 32px)*var(--done,0))}}

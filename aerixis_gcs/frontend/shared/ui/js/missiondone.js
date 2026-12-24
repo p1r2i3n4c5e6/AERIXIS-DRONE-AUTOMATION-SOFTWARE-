@@ -20,6 +20,9 @@ function remember(key) {
 }
 
 const ok = r => r === 'SUCCESS';
+// Cooperative phase 2 (2026-12-04): the drone flew home normally but a delivery failed (the onboard
+// tree runner adds "delivery not done: <person> <step: reason>" to the result).
+const undelivered = d => /delivery not done/.test(d.detail || '');
 const ended = r => ['SUCCESS', 'FAILURE', 'ERROR', 'CANCELLED', 'INTERRUPTED'].includes(r);
 const runKey = run => `${run.mode}:${run.mission}:${Math.round(run.started_at || 0)}`;
 
@@ -45,7 +48,7 @@ function droneDone(run, d) {
 function missionDone(run) {
   if (finalOpen) finalOpen.close();
   const drones = run.drones || [];
-  const good = drones.filter(d => ok(d.result));
+  const good = drones.filter(d => ok(d.result) && !undelivered(d));
   const all = drones.length > 0 && good.length === drones.length;
   const tags = run.geotags ?? drones.reduce((n, d) => n + (d.geotags || 0), 0);
   const packages = run.packages_delivered ?? drones.reduce((n, d) => n + (d.packages_delivered || 0), 0);
@@ -67,7 +70,9 @@ function missionDone(run) {
       h('thead', {}, h('tr', {}, h('th', {}, 'Drone'), h('th', {}, 'Result'), h('th', { class: 'num' }, 'Flight'), h('th', { class: 'num' }, 'Geotags'))),
       h('tbody', {}, ...drones.map(d => h('tr', {},
         h('td', {}, d.label || d.drone_id || '—'),
-        h('td', {}, h('span', { class: `badge ${ok(d.result) ? 'ok' : 'bad'}` }, ok(d.result) ? 'Completed' : (d.result || 'Not finished').toLowerCase())),
+        h('td', {}, ok(d.result) && undelivered(d)
+          ? h('span', { class: 'badge warn', title: d.detail }, 'Delivery not done')
+          : h('span', { class: `badge ${ok(d.result) ? 'ok' : 'bad'}` }, ok(d.result) ? 'Completed' : (d.result || 'Not finished').toLowerCase())),
         h('td', { class: 'num' }, d.duration || '—'),
         h('td', { class: 'num' }, String(d.geotags ?? '—')))))),
     h('div', { class: 'md-actions' },

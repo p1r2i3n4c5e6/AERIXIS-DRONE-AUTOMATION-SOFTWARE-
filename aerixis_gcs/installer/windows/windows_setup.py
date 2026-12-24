@@ -1,0 +1,143 @@
+"""AERIXIS Mission Control: what Windows has to allow (2026-12-24). Needs administrator rights.
+
+    windows_setup.py allow                    let this program receive the drones' data
+    windows_setup.py remove                   take every rule away again
+    windows_setup.py route 192.168.43.1       reach the drone's network through an MK15 hotspot, until Windows restarts
+    windows_setup.py stop                     close the running ground station of this folder (before an update)
+
+Used by the installer, the uninstaller and the program's own "Allow it" button. Only Python's own library and Windows' own
+tools, no PowerShell: company policies and a 32-bit PowerShell broke the earlier scripts.
+
+Windows Firewall stays ON. The rules let only THIS program receive data, and only from private networks (the drone's, your
+router's, a hotspot's). Until 1.4.5 the rule ended at the own subnet, so a drone behind a router or an MK15 was dropped.
+"""
+import ipaddress
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+NAME = 'AERIXIS Mission Control'
+OLD_NAMES = (NAME, f'{NAME} data', f'{NAME} phones', f'{NAME} out')
+PRIVATE = '10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16'
+PHONE_PORT = 8767                       # backend/lan_door.py: other devices, only when it is switched on
+DRONE_NET = ('192.168.144.0', '255.255.255.0')
+PROGRAMS = ('pythonw.exe', 'python.exe')
+NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
+
+
+def windows_tool(name, line):
+    """Runs a tool of Windows itself. One written-out command line, because netsh wants name="..." quoted exactly so."""
+    exe = os.path.join(os.environ.get('SystemRoot', r'C:\Windows'), 'System32', name)
+    done = subprocess.run(f'"{exe}" {line}', capture_output=True, creationflags=NO_WINDOW, stdin=subprocess.DEVNULL, timeout=60)
+    return done.returncode
+
+
+def firewall(line):
+    return windows_tool('netsh.exe', 'advfirewall firewall ' + line)
+
+
+def remove():
+    for name in OLD_NAMES:
+        firewall(f'delete rule name="{name}"')
+    return 0
+
+
+def allow(folder, run=None):
+    """The rules for both programs in this folder. Returns how many could not be set."""
+    run = run or firewall
+    failed = 0
+    for name in OLD_NAMES:
+        run(f'delete rule name="{name}"')
+    for exe in PROGRAMS:
+        program = str(folder).rstrip('\\') + '\\' + exe
+        # A cancelled "Allow access?" question leaves a block rule, and a block rule beats every allow rule.
+        run(f'delete rule name=all dir=in program="{program}"')
+        for name, what in ((f'{NAME} data', f'dir=in protocol=UDP remoteip={PRIVATE}'),
+                           (f'{NAME} phones', f'dir=in protocol=TCP localport={PHONE_PORT} remoteip={PRIVATE}'),
+                           (f'{NAME} out', 'dir=out')):
+            if run(f'add rule name="{name}" action=allow {what} program="{program}" profile=any enable=yes'):
+                failed += 1
+                print(f'Not set: {name} for {exe}')
+    print(f'Windows Firewall stays on. {NAME} may receive data from private networks ({6 - failed} of 6 rules set).')
+    return failed
+
+
+def route(gateway):
+    """192.168.144.x through this gateway. Windows forgets it at the next start."""
+    address = ipaddress.ip_address(gateway)
+    if address.version != 4 or not address.is_private or address.is_loopback or address.is_link_local:
+        print('Not a private address:', gateway)
+        return 2
+    net, mask = DRONE_NET
+    windows_tool('route.exe', f'DELETE {net}')
+    return windows_tool('route.exe', f'ADD {net} MASK {mask} {address}')
+
+
+# ------------------------------------------------------------------------------------ the running program
+def processes(folder):
+    """{process id: program} of everything that runs from this folder, without this very process."""
+    import ctypes
+    from ctypes import wintypes
+    kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+    kernel.OpenProcess.restype = wintypes.HANDLE
+    kernel.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)]
+    kernel.K32EnumProcesses.argtypes = [ctypes.POINTER(wintypes.DWORD), wintypes.DWORD, ctypes.POINTER(wintypes.DWORD)]
+    ids, used = (wintypes.DWORD * 8192)(), wintypes.DWORD()
+    if not kernel.K32EnumProcesses(ids, ctypes.sizeof(ids), ctypes.byref(used)):
+        return {}
+    wanted = os.path.normcase(os.path.abspath(str(folder))) + os.sep
+    found = {}
+    for pid in ids[:used.value // ctypes.sizeof(wintypes.DWORD)]:
+        if pid in (0, os.getpid()):
+            continue
+        handle = kernel.OpenProcess(0x1000, False, pid)              # PROCESS_QUERY_LIMITED_INFORMATION
+        if not handle:
+            continue
+        try:
+            text, size = ctypes.create_unicode_buffer(1024), wintypes.DWORD(1024)
+            if kernel.QueryFullProcessImageNameW(handle, 0, text, ctypes.byref(size)) and os.path.normcase(text.value).startswith(wanted):
+                found[pid] = text.value
+        finally:
+            kernel.CloseHandle(handle)
+    return found
+
+
+def stop(folder, timeout_s=15.0, look=processes):
+    """Closes the window and the server that run from <folder>\\python. 0 = nothing of it runs any more."""
+    python = Path(folder) / 'python'
+    end = time.monotonic() + timeout_s
+    running = look(python)
+    for pid in running:
+        print(f'Closing process {pid}')
+    while running and time.monotonic() < end:
+        for pid in running:
+            windows_tool('taskkill.exe', f'/PID {pid} /T /F')
+        time.sleep(0.5)
+        running = look(python)
+    return 1 if running else 0
+
+
+def main(words):
+    here = Path(sys.executable).parent
+    if words[:1] == ['allow']:
+        return allow(Path(words[1]) if len(words) > 1 else here)
+    if words == ['remove']:
+        return remove()
+    if words[:1] == ['route'] and len(words) == 2:
+        try:
+            return route(words[1])
+        except ValueError:
+            print('Not an address:', words[1])
+            return 2
+    if words[:1] == ['stop']:
+        return stop(Path(words[1]) if len(words) > 1 else here.parent)
+    print(__doc__)
+    return 2
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))

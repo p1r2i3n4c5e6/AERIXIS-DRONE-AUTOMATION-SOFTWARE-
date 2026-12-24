@@ -50,6 +50,9 @@ def main():
     parser.add_argument('--out', type=Path, default=None)
     parser.add_argument('--engine', choices=('gazebo', 'sih'), default=None,
                         help='gazebo = 3D world and cameras; sih = PX4 built-in physics, no Gazebo (light)')
+    # 2026-12-04: how many people stand in the arena (scattered, one per grid cell); default: the
+    # arena config (50), or the count of the run being extended ("add drone").
+    parser.add_argument('--people', type=int, default=None)
     args = parser.parse_args()
     parts = [float(v) for v in args.home.split(',')]
     if len(parts) < 2 or not (-90 <= parts[0] <= 90 and -180 <= parts[1] <= 180):
@@ -60,6 +63,16 @@ def main():
     config['origin'] = dict(latitude_deg=lat, longitude_deg=lon, altitude_m=alt)
     out = (args.out or STATE / f'{lat:.6f}_{lon:.6f}').resolve()
     out.mkdir(parents=True, exist_ok=True)
+    people = args.people
+    if people is None and args.out is not None:
+        try:
+            people = len(json.loads((out / 'sim_info.json').read_text())['humans'])
+        except (OSError, ValueError, KeyError):
+            people = None
+    if people is not None:
+        if not 1 <= people <= 200:
+            raise SystemExit('--people must be 1..200')
+        config['human_count'] = people
     (out / 'arena.json').write_text(json.dumps(config, indent=2) + '\n')
     subprocess.run([sys.executable, str(ARENA / 'generate_arena.py'), '--config', str(out / 'arena.json'),
                     '--output', str(out)], check=True, stdout=subprocess.DEVNULL)

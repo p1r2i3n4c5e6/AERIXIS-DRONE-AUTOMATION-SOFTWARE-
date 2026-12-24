@@ -24,7 +24,12 @@ MAX_SPACING_M = 200.0
 # runs along the edge without coming back in (SIH, "around the drones" 50 m: Route refused:
 # Requested transit crosses outside/excluded area). Short lanes give up at most a quarter of their
 # length at each end.
-EDGE_MARGIN_M = 1.0
+# 3 m (was 1 m, 2026-12-04 SITL): with AI avoidance on, a lane end is handed over while the drone still
+# moves, and the drone ran 3-5 m past it; 1 m inside the edge put it outside the area and the route check
+# ended the search ("Avoidance detour left the planning area"). AI avoidance can be switched on during a
+# mission, so every plan keeps this room. The camera still sees the last 3 m before the turn (-45 deg:
+# 5-27 m ahead; straight down: about +-4.6 m along the track at 12 m).
+EDGE_MARGIN_M = 3.0
 
 
 def _line_segments(line_y, region, shell):
@@ -138,29 +143,96 @@ def generate_lanes(region, spacing_m=DEFAULT_SPACING_M, heading_deg=0.0):
     return lanes
 
 
-def plan_route(lanes, start=None):
-    """Order lanes by nearest-endpoint chaining from an optional start position.
+def _convex_hull(points):
+    points = sorted(set((float(x), float(y)) for x, y in points))
+    if len(points) <= 2:
+        return points
+    def half(seq):
+        out = []
+        for p in seq:
+            while len(out) >= 2 and ((out[-1][0] - out[-2][0]) * (p[1] - out[-2][1])
+                                     - (out[-1][1] - out[-2][1]) * (p[0] - out[-2][0])) <= 0:
+                out.pop()
+            out.append(p)
+        return out
+    lower, upper = half(points), half(reversed(points))
+    return lower[:-1] + upper[:-1]
 
-    A lane may be traversed in either direction, so a reversed copy records the
-    swapped endpoints. Removal is by identity rather than equality, because the
-    reversed copy is deliberately a different mapping from the original.
-    """
-    remaining = list(lanes)
-    route = []
-    current = start
+
+def long_side_heading(region):
+    """Lane heading (deg, same convention as ``heading_deg``) along the long side of the area.
+
+    2026-12-12 (mission 43, operator: "zig-zag, not proper lanes"): the default heading 0 ran east-west
+    lanes across a rectangle drawn at -22 deg, so every lane started and ended somewhere else and the drone
+    flew diagonal hops along the edge between lanes. The smallest rectangle around the area (one side on a
+    hull edge) gives the area's own direction; lanes run along its longer side, so a drawn rectangle is
+    covered by full-length lanes parallel to its edges with the fewest turns."""
+    hull = _convex_hull(region.shell)
+    best = None
+    for index in range(len(hull)):
+        a, b = hull[index], hull[(index + 1) % len(hull)]
+        edge = math.atan2(b[1] - a[1], b[0] - a[0])
+        if math.hypot(b[0] - a[0], b[1] - a[1]) < 1e-6:
+            continue
+        c, s = math.cos(edge), math.sin(edge)
+        along = [p[0] * c + p[1] * s for p in hull]
+        across = [-p[0] * s + p[1] * c for p in hull]
+        length, width = max(along) - min(along), max(across) - min(across)
+        area = length * width
+        angle = edge if length >= width else edge + math.pi / 2.0
+        heading = math.degrees(angle)
+        heading = (heading + 90.0) % 180.0 - 90.0     # a lane has no direction: keep -90 .. 90
+        if heading <= -90.0 + 1e-9:
+            heading += 180.0
+        key = (round(area, 6), round(abs(heading), 6))
+        if best is None or key < best[0]:
+            best = (key, round(heading, 3))
+    return 0.0 if best is None else best[1]
+
+
+def _chain(lanes, first):
+    """Nearest-endpoint chaining after a given first lane (oriented)."""
+    route = [first]
+    remaining = [lane for lane in lanes if lane['index'] != first['index']]
+    current = first['end']
     while remaining:
-        if current is None:
-            chosen = min(remaining, key=lambda lane: (lane['row'], lane['index']))
-        else:
-            chosen = min(remaining, key=lambda lane: min(
-                math.dist(current, lane['start']), math.dist(current, lane['end'])))
-            if math.dist(current, chosen['end']) < math.dist(current, chosen['start']):
-                chosen = dict(chosen, start=chosen['end'], end=chosen['start'])
+        chosen = min(remaining, key=lambda lane: (min(math.dist(current, lane['start']),
+                                                      math.dist(current, lane['end'])), lane['index']))
+        if math.dist(current, chosen['end']) < math.dist(current, chosen['start']):
+            chosen = dict(chosen, start=chosen['end'], end=chosen['start'])
         route.append(chosen)
-        remaining = [lane for lane in remaining if lane is not chosen
-                     and lane['index'] != chosen['index']]
+        remaining = [lane for lane in remaining if lane['index'] != chosen['index']]
         current = chosen['end']
     return route
+
+
+def plan_route(lanes, start=None):
+    """Order lanes by nearest-endpoint chaining, optionally from the drone's position.
+
+    A lane may be traversed in either direction, so a reversed copy records the
+    swapped endpoints.
+
+    With ``start`` (2026-12-12, operator: "make the starting point near the drone") the route begins
+    at one end of the sweep - a lane of the first or the last row, flown from either of its ends - and
+    the choice is the one with the shortest flight from the drone through every lane. Starting at the
+    lane nearest the drone instead could begin in the middle of the area and fly back across it.
+    """
+    if not lanes:
+        return []
+    if start is None:
+        first = min(lanes, key=lambda lane: (lane['row'], lane['index']))
+        return _chain(lanes, first)
+    rows = [lane['row'] for lane in lanes]
+    ends = [lane for lane in lanes if lane['row'] in (min(rows), max(rows))]
+    best = None
+    for lane in ends:
+        for first in (lane, dict(lane, start=lane['end'], end=lane['start'])):
+            route = _chain(lanes, first)
+            cost = route_length(route, start)
+            key = (round(cost, 6), first['index'], first['start'])
+            if best is None or key < best[0]:
+                best = (key, route)
+    return best[1]
 
 
 def route_length(route, start=None):
@@ -206,48 +278,72 @@ def grid_shape(count):
 
 
 def grid_bands(region, lanes, count, heading_deg, corridor_m):
-    """Split the lanes into `count` near-square cells (rows x columns of the area's extent, in the
-    lane frame). Each lane is clipped to its cell; neighbouring cells keep `corridor_m` apart.
-    Returns one list of lanes per cell, row by row."""
+    """Split the lanes into `count` cells of EQUAL AREA (2026-12-05): rows x columns (2 x 2 for 4 drones)
+    in the lane frame. Rows are cut between lanes where the total lane length (= area searched) divides
+    evenly; inside each row the columns are cut where that row's lane length divides evenly, so an
+    irregular KML does not leave one drone a cell that is mostly outside the area. Each lane is clipped
+    to its cell; neighbouring cells keep `corridor_m` apart. Returns one list of lanes per cell, row by row."""
     angle = math.radians(heading_deg)
     cos_a, sin_a = math.cos(angle), math.sin(angle)
     rotate = lambda p: (p[0] * cos_a + p[1] * sin_a, -p[0] * sin_a + p[1] * cos_a)
     unrotate = lambda p: (p[0] * cos_a - p[1] * sin_a, p[0] * sin_a + p[1] * cos_a)
-    shell = [rotate(p) for p in region.shell]
-    xmin, xmax = min(p[0] for p in shell), max(p[0] for p in shell)
-    ymin, ymax = min(p[1] for p in shell), max(p[1] for p in shell)
-    rows, columns = grid_shape(count)
-    cells = []
-    for r in range(rows):
-        in_row = columns if r < rows - 1 else count - columns * (rows - 1)
-        y0, y1 = ymin + (ymax - ymin) * r / rows, ymin + (ymax - ymin) * (r + 1) / rows
-        for c in range(in_row):
-            x0, x1 = xmin + (xmax - xmin) * c / in_row, xmin + (xmax - xmin) * (c + 1) / in_row
-            # Inner edges give way by half the corridor each, outer edges stay at the area edge.
-            cells.append((x0 + (corridor_m / 2 if c > 0 else 0), x1 - (corridor_m / 2 if c < in_row - 1 else 0),
-                          y0, y1, r == rows - 1))
-    bands = [[] for _ in cells]
+    flat = []
     for lane in lanes:
         a, b = rotate(lane['start']), rotate(lane['end'])
-        y, left, right = (a[1] + b[1]) / 2, min(a[0], b[0]), max(a[0], b[0])
-        for k, (x0, x1, y0, y1, last) in enumerate(cells):
-            if not (y0 <= y < y1 or (last and y == y1)):
-                continue
-            lo, hi = max(left, x0), min(right, x1)
-            if hi - lo < 1.0:
-                continue
-            forward = a[0] <= b[0]
-            start, end = ((lo, y), (hi, y)) if forward else ((hi, y), (lo, y))
-            bands[k].append({'index': 0, 'row': lane['row'], 'start': unrotate(start), 'end': unrotate(end), 'length_m': hi - lo})
-    for band in bands:
-        band.sort(key=lambda lane: lane['row'])
-        for i, lane in enumerate(band):
-            lane['index'] = i
+        flat.append(dict(lane=lane, y=(a[1] + b[1]) / 2, left=min(a[0], b[0]), right=max(a[0], b[0]),
+                         forward=a[0] <= b[0]))
+    flat.sort(key=lambda f: f['y'])
+    rows, columns = grid_shape(count)
+    per_row = [columns if r < rows - 1 else count - columns * (rows - 1) for r in range(rows)]
+    # Rows: whole lanes, each row's share of the total length proportional to its number of cells.
+    total = sum(f['right'] - f['left'] for f in flat) or 1.0
+    row_of, acc, r, target = [], 0.0, 0, total * per_row[0] / count
+    for f in flat:
+        mid = acc + (f['right'] - f['left']) / 2
+        while r < rows - 1 and mid > target:
+            r += 1
+            target += total * per_row[r] / count
+        row_of.append(r)
+        acc += f['right'] - f['left']
+    bands = []
+    for r in range(rows):
+        members = [f for f, k in zip(flat, row_of) if k == r]
+        n = per_row[r]
+        if not members:
+            bands.extend([] for _ in range(n))
+            continue
+        lo_x, hi_x = min(f['left'] for f in members), max(f['right'] for f in members)
+        covered = lambda x: sum(max(0.0, min(f['right'], x) - f['left']) for f in members)
+        row_total = covered(hi_x)
+        cuts = [lo_x]
+        for k in range(1, n):
+            want, lo, hi = row_total * k / n, lo_x, hi_x
+            for _ in range(60):                    # bisection: covered() is monotonic in x
+                mid = (lo + hi) / 2
+                lo, hi = (mid, hi) if covered(mid) < want else (lo, mid)
+            cuts.append((lo + hi) / 2)
+        cuts.append(hi_x)
+        for c in range(n):
+            x0 = cuts[c] + (corridor_m / 2 if c > 0 else 0)
+            x1 = cuts[c + 1] - (corridor_m / 2 if c < n - 1 else 0)
+            band = []
+            for f in members:
+                lo, hi = max(f['left'], x0), min(f['right'], x1)
+                if hi - lo < 1.0:
+                    continue
+                y = f['y']
+                start, end = ((lo, y), (hi, y)) if f['forward'] else ((hi, y), (lo, y))
+                band.append({'index': 0, 'row': f['lane']['row'], 'start': unrotate(start), 'end': unrotate(end),
+                             'length_m': hi - lo})
+            band.sort(key=lambda lane: lane['row'])
+            for i, lane in enumerate(band):
+                lane['index'] = i
+            bands.append(band)
     return bands
 
 
 def partition_region(region, aircraft, spacing_m=DEFAULT_SPACING_M, heading_deg=0.0,
-                     speed_mps=5.0, corridor_m=DEFAULT_CORRIDOR_M, split='strips'):
+                     speed_mps=5.0, corridor_m=DEFAULT_CORRIDOR_M, split='strips', starts=None):
     """Split coverage into one deterministic assignment per aircraft.
 
     Aircraft are placed in a caller-supplied order so the assignment does not
@@ -275,17 +371,39 @@ def partition_region(region, aircraft, spacing_m=DEFAULT_SPACING_M, heading_deg=
     # Contiguous bands in lane order keep neighbours geometrically adjacent.
     total_lanes = len(lanes)
     count = len(aircraft)
-    if split not in ('strips', 'grid'):
-        raise ValueError('Area split must be strips or grid (squares)')
+    if split not in ('strips', 'grid', 'auto'):
+        raise ValueError('Area split must be strips, grid (squares) or auto')
+    if split == 'auto':
+        # Best of both (2026-12-05): the split whose slowest drone finishes first (equal work wins), complete
+        # plans before incomplete ones; strips on a tie (fewer cell edges to cross).
+        options = [partition_region(region, aircraft, spacing_m, heading_deg, speed_mps, corridor_m, split=kind,
+                                    starts=starts)
+                   for kind in (('strips', 'grid') if count > 1 else ('strips',))]
+        slowest = lambda plan: max((a['estimated_duration_s'] for a in plan['assignments']), default=0.0)
+        best = min(options, key=lambda plan: (not plan['complete'], round(slowest(plan), 1)))
+        best['split_requested'] = 'auto'
+        best['split_alternatives'] = {plan['split']: round(slowest(plan), 1) for plan in options}
+        return best
     grid = grid_bands(region, lanes, count, heading_deg, corridor_m) if split == 'grid' and count > 1 else None
     bounds = []
     weights=[item.get('endurance_s')*(1-item.get('reserve_fraction',.25)) if item.get('endurance_s') else 1.0 for item in aircraft]
+    # Equal AREA, not equal lane count (2026-12-05): on an irregular KML lanes differ in length, so each
+    # band ends where the cumulative lane length reaches its endurance-weighted share (whole lanes).
+    lengths = [max(lane['length_m'], 0.0) for lane in lanes]
+    total_length = sum(lengths) or 1.0
+    cumulative = [0.0]
+    for length in lengths:
+        cumulative.append(cumulative[-1] + length)
+    def lane_boundary(share):
+        target = total_length * share
+        # The lane edge closest to the target (cumulative[i] = length of lanes before lane i).
+        return min(range(total_lanes + 1), key=lambda i: (abs(cumulative[i] - target), i))
     accumulated=0.0
     for index in range(count):
-        first = round(total_lanes * accumulated / sum(weights))
+        first = lane_boundary(accumulated / sum(weights))
         accumulated+=weights[index]
-        last = round(total_lanes * accumulated / sum(weights))
-        bounds.append((first, last))
+        last = lane_boundary(accumulated / sum(weights)) if index < count - 1 else total_lanes
+        bounds.append((first, max(first, last)))
     # 2026-11-11 (operator: when the waypoints of two drones are too close, make the paths by
     # itself): lanes closer than the corridor used to end in "Assigned paths do not meet the
     # requested geometric separation". Each later band now leaves out its first lane(s) until its
@@ -324,7 +442,8 @@ def partition_region(region, aircraft, spacing_m=DEFAULT_SPACING_M, heading_deg=
                 'lanes': [],
             })
             continue
-        route = plan_route(band)
+        # Each drone's route starts at the end of its band nearest to it (2026-12-12).
+        route = plan_route(band, (starts or {}).get(drone_id))
         distance = route_length(route)
         # Reserve both the travel time and a fixed per-lane turn allowance.
         turn_overhead = 2.0 * len(route)

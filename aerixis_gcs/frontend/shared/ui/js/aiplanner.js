@@ -106,7 +106,7 @@ export function createAiPlanner(plan, { MISSIONS, O }) {
     const withCam = drones.filter(d => cameraOf(d)), withPkg = drones.filter(d => (payloadOf(d)?.capacity || 0) > 0);
     const altitude = 15, hfov = Math.min(...withCam.map(d => cameraOf(d).hfov), 65);
     const spacing = Math.max(5, Math.floor(2 * altitude * Math.tan(hfov * Math.PI / 360) / 1.1));
-    const params = { altitude_m: altitude, spacing_m: spacing, speed_mps: 2, approach_speed: 1, rtl_speed: 2, search_pitch_nadir: -90 };
+    const params = { altitude_m: altitude, spacing_m: spacing, speed_mps: 2, approach_speed: 1, rtl_speed: 2, search_pitch_nadir: -45 };
     let mission = 'human_geotag_resume', roles = {};
     if (drones.length >= 2 && withPkg.length && withCam.length) {
       // Payload drones deliver; at least one camera drone searches (half the fleet, at least one).
@@ -192,7 +192,7 @@ export function createAiPlanner(plan, { MISSIONS, O }) {
     messages.push({ role: 'user', content: '🧭 Step-by-step' });
     const drones = store.fleet.filter(d => isFresh(d));
     if (!drones.length) return say('No drone online yet: connect them on the Connect page first.');
-    guideState = { i: -1, a: { params: { approach_speed: 1, rtl_speed: 2, search_pitch_nadir: -90 }, roles: {}, orbit: [] } };
+    guideState = { i: -1, a: { params: { approach_speed: 1, rtl_speed: 2, search_pitch_nadir: -45 }, roles: {}, orbit: [] } };
     nextStep();
   }
   function nextStep() {

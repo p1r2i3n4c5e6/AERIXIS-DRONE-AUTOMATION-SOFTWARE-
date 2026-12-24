@@ -19,7 +19,10 @@ from collections import deque
 from datetime import datetime
 from pathlib import Path
 
+import osnet
 from radio_rpc import RadioClient, MESSAGE_TYPE as FLEET_MESSAGE_TYPE
+from extra_links import ExtraLinks, scan_frames
+PAIRING_MESSAGE_TYPE = 42002     # aerixis_pairing.MAVLINK_MESSAGE_TYPE
 
 try:
     import serial
@@ -147,7 +150,7 @@ class MavlinkBridge:
 
         # Diagnostics socket for local ROS logs relay
         self.diagnostics_socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        self.diagnostics_socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        osnet.claim_port(self.diagnostics_socket)
         self.diagnostics_socket.bind((diagnostics_host, diagnostics_port))
 
         # Data Transfer / Telemetry Traffic Tracking
@@ -229,7 +232,20 @@ class MavlinkBridge:
         self.gateway_was_online = False
         self.on_link_back = None   # called with the system ID when its packets resume after > 5 s (fleet.kick)
         self.on_retarget = None    # called with the new UDP target when the link follows the drone (save + kick)
+        # Drone pairing (2026-12-03): AXP1 replies (V2_EXTENSION 42002) go to pairing_discovery.Discovery.
+        self.on_pairing = None
+        # Several drones on one IP network, each at its own address (HM30 links, 2026-12-03): system ID ->
+        # (ip, port) learned from its packets or given by Connect. Requests for a drone go to its address;
+        # heartbeats go to every known address. Without an entry everything goes to the link's target.
+        self.udp_peers = {}
+        # More links beside the main one, e.g. one MK15 per drone (extra_links.py, 2026-12-23).
+        self.extra = None
+        self.routes = {}           # system ID -> [link that hears it (None = main link), last packet time]
+        self.link_conflicts = {}   # system ID heard on two links at once -> {'links', 't'}
+        self.fleet_radio.bus_key = self._bus_key       # requests on separate links run at the same time
+        self.fleet_radio.gap_for = self._gap_for
         self._target_heard = 0.0; self._new_sender = None; self._new_sender_hb = 0
+        self.station_heard = False
         self.running = True
         self.heartbeat_timestamp = 0.0
         self.heartbeat_times = deque(maxlen=10)
@@ -249,9 +265,11 @@ class MavlinkBridge:
                 except Exception:
                     pass
             self.socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            osnet.claim_port(self.socket)
             self.socket.bind((l_host, l_port))
             self.udp_gateway = (host, port)
+            self.udp_peers = {}       # a new link: learn the drones' addresses again
+            self.forget_link(None)
             self.conn_type = 'udp'
             with self.state_lock:
                 self.state['connection'] = {
@@ -274,6 +292,7 @@ class MavlinkBridge:
             port = stable_serial_path(port)
             self.serial_conn = serial.Serial(port, baudrate=baud, timeout=0.05, write_timeout=SERIAL_WRITE_TIMEOUT_S)
             self.serial_failed = None
+            self.forget_link(None)
             self.rx_buf = b''
             self.fleet_radio.frame_gap = 0.1      # paced on a radio (2026-11-18: 25 frames/s overflowed it)
             self.serial_wanted = True
@@ -315,17 +334,14 @@ class MavlinkBridge:
                 self.state['as2_link'] = {'connected': None, 'detail': 'Waiting for gateway diagnostics', 'updated': 0.0}
                 self.state['px4_link'] = {'connected': None, 'detail': 'Waiting for PX4 DDS diagnostics', 'updated': 0.0}
             self._append_log('INFO', f'{"Field" if mode == "real" else "Simulation"} mode: closed the {closed}')
+        if self.extra is not None:
+            self.extra.set_active(mode == 'real')
         return closed
 
     @staticmethod
     def _own_addresses():
         """IPv4 addresses of this laptop's interfaces (to refuse connecting the GCS to itself)."""
-        import subprocess
-        try:
-            out = subprocess.run(['ip', '-o', '-4', 'addr', 'show'], capture_output=True, text=True, timeout=2).stdout
-        except (OSError, subprocess.SubprocessError):
-            return set()
-        return {line.split()[3].split('/')[0] for line in out.splitlines() if len(line.split()) > 3} - {'127.0.0.1'}
+        return osnet.own_addresses()
 
     def connect(self, config):
         """Switch transport dynamically between UDP and Serial Telemetry."""
@@ -343,6 +359,8 @@ class MavlinkBridge:
         if target_type == 'serial':
             port = config.get('port', '/dev/ttyUSB0')
             baud = int(config.get('baud', 57600))
+            if self.extra is not None and self.extra.uses_port(port):
+                raise ValueError(f'{port} is already used by one of the extra drone links')
             self._init_serial(port, baud)
             return {'ok': True, 'type': 'serial', 'port': port, 'baud': baud}
         else:
@@ -449,8 +467,14 @@ class MavlinkBridge:
                                      rx_packets=e['rx_packets'], tx_packets=e['tx_packets'],
                                      rx_rate=round(e['rx_rate'], 2), tx_rate=round(e['tx_rate'], 2), heartbeat_hz=hz,
                                      heartbeat_age=round(now - hb[-1], 1) if hb else None,
-                                     last_rx_age=round(now - e['last_rx'], 1) if e['last_rx'] else None)
+                                     last_rx_age=round(now - e['last_rx'], 1) if e['last_rx'] else None,
+                                     link=self._link_name(self.routes[sid][0]) if sid in self.routes else None,
+                                     reply_ms=self.fleet_radio.reply_ms.get(sid))
         state['systems'] = systems
+        for sid in [s for s, c in list(self.link_conflicts.items()) if now - c['t'] > self.CONFLICT_S]:
+            self.link_conflicts.pop(sid, None)
+        state['link_conflicts'] = {str(k): list(c['links']) for k, c in list(self.link_conflicts.items())}
+        state['links'] = self.extra.snapshot(lambda link: sorted(s for s, r in list(self.routes.items()) if r[0] is link)) if self.extra else []
         # The weakest aircraft link (what the operator must watch); None until packets arrive.
         quality = [v['link_pct'] for v in systems.values() if v['link_pct'] is not None]
         state['link_quality'] = min(quality) if quality else None
@@ -524,7 +548,9 @@ class MavlinkBridge:
         state['logs'] = state['logs'][-100:]
         return state
 
-    def _append_log(self, severity, message):
+    def _append_log(self, severity, message, drone=None):
+        """drone (2026-12-06): system ID when the line is the DRONE's own message (guardian, link health, onboard
+        log); the GCS shows those per drone, never as a "GCS error" toast."""
         msg_str = str(message)
         msg_lower = msg_str.lower()
         # Strictly ignore non-drone external logs (e.g. robot arm / CNC machine)
@@ -532,10 +558,10 @@ class MavlinkBridge:
             return
         if self.state['logs'] and self.state['logs'][-1]['message'] == msg_str:
             return
-        self.state['logs'].append({
-            'time': datetime.now().astimezone().strftime('%H:%M:%S'),
-            'severity': severity, 'message': msg_str,
-        })
+        entry = {'time': datetime.now().astimezone().strftime('%H:%M:%S'), 'severity': severity, 'message': msg_str}
+        if drone is not None:
+            entry['drone'] = drone
+        self.state['logs'].append(entry)
         self.state['logs'] = self.state['logs'][-100:]
 
     def _handle_external_log(self, packet):
@@ -584,14 +610,14 @@ class MavlinkBridge:
                     self.guardian_links[source] = entry
                     if previous is None or previous['up'] != up or previous['state'] != entry['state']:
                         self._append_log('INFO' if up and entry['state'] not in ('NO_FC', 'PX4_FAILSAFE', 'COMMANDING', 'EMERGENCY_ACTIVE') else 'ERROR',
-                                         f'System {source} FC guardian: {parts[2]} {parts[3]}')
+                                         f'System {source} FC guardian: {parts[2]} {parts[3]}', drone=source)
                 return
             if text.startswith('EMERGENCY|'):
                 parts = text.split('|', 2)
                 if len(parts) == 3:
                     entry = self.guardian_links.setdefault(source, dict(up=None, state=None, action=None, emergency=None, detail='', t=time.time()))
                     entry['reply'] = dict(action=parts[1], text=parts[2][:120], t=time.time())
-                    self._append_log('INFO', f'System {source} emergency {parts[1]}: {parts[2]}')
+                    self._append_log('INFO', f'System {source} emergency {parts[1]}: {parts[2]}', drone=source)
                 return
             if text.startswith('LINK|'):
                 parts = text.split('|', 3)
@@ -606,18 +632,18 @@ class MavlinkBridge:
                         if previous is not connected:
                             severity = 'INFO' if connected else 'ERROR'
                             label = 'AERIXIS core' if key == 'as2_link' else 'PX4 uXRCE-DDS'
-                            self._append_log(severity, f'{label}: {"connected" if connected else "disconnected"} — {detail}')
+                            self._append_log(severity, f'{label}: {"connected" if connected else "disconnected"} — {detail}', drone=source)
                     return
             if text.startswith('ROSLOG|'):
                 parts = text.split('|', 3)
                 if len(parts) == 4:
                     _, severity, name, detail = parts
-                    self._append_log(severity, f'{name}: {detail}')
+                    self._append_log(severity, f'{name}: {detail}', drone=source)
                     return
             severity_value = int(getattr(message, 'severity', 6))
             severity = 'ERROR' if severity_value <= 3 else ('WARN' if severity_value == 4 else 'INFO')
             if text:
-                self._append_log(severity, text)
+                self._append_log(severity, text, drone=source)
 
     def _send(self, message, system=None):
         with self.lock:
@@ -627,6 +653,15 @@ class MavlinkBridge:
             if system:
                 entry = self._system(int(system))
                 entry['tx_bytes'] += len(packed); entry['tx_packets'] += 1
+            # A drone heard on an extra link is answered only there. Heartbeats, broadcasts and a drone not heard
+            # anywhere yet go to every link (all targeted by system ID).
+            route = self.routes.get(int(system)) if system else None
+            if route and route[0] is not None and (route[0].is_open or int(system) in self.link_conflicts):
+                route[0].send(packed)
+                return
+            if self.extra is not None and (route is None or route[0] is not None):
+                for link in self.extra.open_links():
+                    link.send(packed)
             if self.conn_type == 'serial' and self.serial_conn and self.serial_conn.is_open:
                 if time.monotonic() < self.tx_blocked_until:
                     self.tx_dropped += 1
@@ -640,10 +675,128 @@ class MavlinkBridge:
                     self.serial_failed = e         # gone (unplugged): the loop reopens it when it is back
                     self._append_log('ERROR', f'Serial write error: {e}')
             elif self.conn_type == 'udp' and self.socket:
-                try:
-                    self.socket.sendto(packed, self.udp_gateway)
-                except Exception as e:
-                    self._append_log('ERROR', f'UDP send error: {e}')
+                if system and int(system) in self.udp_peers:
+                    targets = [self.udp_peers[int(system)]]
+                elif system:
+                    targets = [self.udp_gateway]
+                else:   # heartbeat / broadcast: the link's target and every drone heard at another address
+                    targets = [self.udp_gateway] + [a for a in set(self.udp_peers.values()) if a != self.udp_gateway]
+                for target in targets:
+                    try:
+                        self.socket.sendto(packed, target)
+                    except Exception as e:
+                        self._append_log('ERROR', f'UDP send error to {target[0]}:{target[1]}: {e}')
+
+    # ---------------------------------------------------------------- several links (2026-12-23)
+    TAKEOVER_S = 3.0      # a drone silent this long on its link may move to another one
+    CONFLICT_S = 10.0
+
+    def start_extra_links(self, path):
+        """Open the saved extra links (Field mode only) and allow adding more."""
+        self.extra = ExtraLinks(self, path, lambda: mavlink.MAVLink(None))
+        self.extra.set_active(getattr(self, 'mode', None) == 'real')
+        return self.extra
+
+    def any_link_open(self):
+        """The main link or any extra one: emergency commands must work over an MK15 with the main link closed."""
+        return bool(self.socket or (self.serial_conn and self.serial_conn.is_open)
+                    or (self.extra is not None and self.extra.open_links()))
+
+    def _link_name(self, link):
+        return 'main link' if link is None else link.label
+
+    def _same_drone(self, system, link):
+        """Main UDP link and an extra UDP link to the same address: one drone answering on both, not two drones."""
+        peer = self.udp_peers.get(system)
+        return link is not None and link.type == 'udp' and peer is not None and peer[0] == link.host
+
+    def _claim(self, system, link):
+        """Is this packet from the link that owns this drone? One system ID on two links at once is two drones with
+        the same ID (or one drone connected twice): the second is ignored and reported, and commands never move
+        over to it by themselves, so no command can reach the wrong aircraft."""
+        now = time.monotonic()
+        route = self.routes.get(system)
+        if route is None or route[0] is link:
+            self.routes[system] = [link, now]
+            return True
+        same = self._same_drone(system, link or route[0])
+        if now - route[1] >= self.TAKEOVER_S and (same or system not in self.link_conflicts):
+            self._append_log('INFO', f'System {system} is now on {self._link_name(link)} (was {self._link_name(route[0])})')
+            self.routes[system] = [link, now]
+            return True
+        if not same:
+            if system not in self.link_conflicts:
+                self._append_log('ERROR', f'System ID {system} is on two links: {self._link_name(route[0])} and '
+                                          f'{self._link_name(link)}. The second is ignored. Give each drone its own system ID.')
+            self.link_conflicts[system] = dict(links=[self._link_name(route[0]), self._link_name(link)], t=now)
+        return False
+
+    def _ground_station(self, msg):
+        """Another ground station on this link (QGroundControl on this laptop, a second AERIXIS) is not a drone. Its
+        heartbeat carries the armed flag: taken for a drone's, the page showed a connected, armed aircraft with no
+        drone there, and the network scan and updates waited for it to land (2026-12-24)."""
+        kind = msg.get_type()
+        if kind == 'BAD_DATA' or not (int(msg.get_srcSystem()) == 255
+                                      or kind == 'HEARTBEAT' and msg.type == mavlink.MAV_TYPE_GCS):
+            return False
+        if not self.station_heard:
+            self.station_heard = True
+            self._append_log('INFO', 'Another ground station program is on this link, for example QGroundControl. '
+                                     'It is not counted as a drone.')
+        return True
+
+    def _deliver(self, messages, link=None):
+        """Packets from one link, in order; those of a drone owned by another link are dropped."""
+        with self.lock:
+            for msg in messages:
+                if self._ground_station(msg):
+                    continue
+                src = 0 if msg.get_type() == 'BAD_DATA' else int(msg.get_srcSystem())
+                if not 0 < src < 255 or self._claim(src, link):
+                    if link is not None:
+                        self.rx_bytes += len(msg.get_msgbuf()); self.rx_packets += 1
+                    self._handle(msg)
+
+    def forget_link(self, link):
+        """A link was closed or changed: its drones may be heard elsewhere now."""
+        with self.lock:
+            for system in [s for s, r in self.routes.items() if r[0] is link]:
+                self.routes.pop(system)
+            self.link_conflicts.clear()          # still there = reported again with the next packet
+
+    def check_extra_link(self, config):
+        """Refuse an extra link that is the main link, this laptop, or the simulation."""
+        if config['type'] == 'serial':
+            if self.conn_type == 'serial' and self.serial_wanted and os.path.realpath(self.serial_port) == os.path.realpath(config['port']):
+                raise ValueError(f"{config['port']} is already the main link")
+            return
+        if config['host'] in self.LOOPBACK:
+            raise ValueError('Extra links are for real drones, not the simulation on this laptop')
+        if config['host'] in self._own_addresses():
+            raise ValueError(f"{config['host']} is THIS laptop's own address, not the drone's")
+        if self.conn_type == 'udp' and self.socket is not None and self.udp_gateway[0] == config['host']:
+            raise ValueError(f"{config['host']} is already the main link")
+
+    def _bus_key(self, system):
+        """Requests with the same key wait for each other (one shared radio); different links do not."""
+        route = self.routes.get(int(system))
+        if route and route[0] is not None:
+            return route[0].id
+        return str(self.udp_peers.get(int(system), self.udp_gateway)) if self.conn_type == 'udp' else 'main'
+
+    def _gap_for(self, system):
+        route = self.routes.get(int(system))
+        return route[0].frame_gap if route and route[0] is not None else None
+
+    def send_pairing(self, packet):
+        """AXP1 pairing / discovery request to every drone on the link (V2_EXTENSION 42002, target 0)."""
+        packet = bytes(packet)[:249]
+        self._send(self.encoder.v2_extension_encode(0, 0, 0, PAIRING_MESSAGE_TYPE, list(packet) + [0] * (249 - len(packet))))
+
+    def add_udp_peer(self, system, host, port):
+        """Connect from Nearby drones: this drone's MAVLink gateway is at host:port on the IP link."""
+        with self.lock:
+            self.udp_peers[int(system)] = (str(host), int(port))
 
     def _send_fleet_frame(self, system, frame):
         self._send(self.encoder.v2_extension_encode(0,system,190,FLEET_MESSAGE_TYPE,list(frame)+[0]*(249-len(frame))),system)
@@ -655,7 +808,10 @@ class MavlinkBridge:
 
     # MAV_CMD_NAV_RETURN_TO_LAUNCH / MAV_CMD_NAV_LAND (FC guardian -> PX4) and
     # MAV_CMD_COMPONENT_ARM_DISARM with param1 0 = disarm (AERIXIS core -> PX4; PX4 refuses in flight).
-    EMERGENCY_COMMANDS = {'RTL': 20, 'LAND': 21, 'DISARM': 400}
+    EMERGENCY_COMMANDS = {'RTL': 20, 'LAND': 21, 'DISARM': 400, 'KILL': 400}
+    # KILL (2026-12-06): PX4 force disarm, motors stop in flight. param2 21196 is PX4's force value; the onboard gateway
+    # routes exactly this (to component 1, naming the system) to the FC guardian.
+    EMERGENCY_PARAMS = {'KILL': (0.0, 21196.0)}
     EMERGENCY_TRIES = 5
 
     def emergency(self, systems, action, reason=''):
@@ -668,11 +824,11 @@ class MavlinkBridge:
         EMERGENCY_TRIES times."""
         command = self.EMERGENCY_COMMANDS.get(action)
         if command is None:
-            raise ValueError('Emergency action must be RTL, LAND or DISARM')
+            raise ValueError('Emergency action must be RTL, LAND, DISARM or KILL')
         ids = sorted({int(s) for s in systems})
         if not ids or any(not 1 <= s <= 254 for s in ids):
             raise ValueError('Choose at least one aircraft with a MAVLink system ID')
-        if not (self.socket or (self.serial_conn and self.serial_conn.is_open)):
+        if not self.any_link_open():
             raise ValueError('Telemetry link is closed; open it in Connect first')
         now = time.time()
         with self.state_lock:
@@ -681,7 +837,8 @@ class MavlinkBridge:
                                                 result=None, reason=str(reason)[:120], t=now, acked=None)
             self._append_log('ERROR', f"EMERGENCY {action} sent to system(s) {', '.join(map(str, ids))}"
                                       + (f' — {reason}' if reason else ''))
-        threading.Thread(target=self._emergency_sender, args=(ids, command), daemon=True).start()
+        threading.Thread(target=self._emergency_sender, args=(ids, command, self.EMERGENCY_PARAMS.get(action, (0.0, 0.0)),
+                                                              0.3 if action == 'KILL' else 1.0), daemon=True).start()
         return {'ok': True, 'systems': ids, 'action': action}
 
     FLIGHT_MODES = {'OFFBOARD': 6, 'POSCTL': 3, 'ALTCTL': 2}
@@ -701,7 +858,7 @@ class MavlinkBridge:
         ids = sorted({int(s) for s in systems})
         if not ids or any(not 1 <= s <= 254 for s in ids):
             raise ValueError('Choose at least one aircraft with a MAVLink system ID')
-        if not (self.socket or (self.serial_conn and self.serial_conn.is_open)):
+        if not self.any_link_open():
             raise ValueError('Telemetry link is closed; open it in Connect first')
         now = time.time()
         with self.state_lock:
@@ -726,7 +883,7 @@ class MavlinkBridge:
         ids = sorted({int(s) for s in systems})
         if not ids or any(not 1 <= s <= 254 for s in ids):
             raise ValueError('Choose at least one aircraft with a MAVLink system ID')
-        if not (self.socket or (self.serial_conn and self.serial_conn.is_open)):
+        if not self.any_link_open():
             raise ValueError('Telemetry link is closed; open it in Connect first')
         action = 'ARM' if on else 'DISARM'
         now = time.time()
@@ -784,8 +941,8 @@ class MavlinkBridge:
                     entry['state'] = 'no-answer'
                     self._append_log('ERROR', f'Flight mode {mode} to system {sid}: no answer from the aircraft')
 
-    def _emergency_sender(self, ids, command):
-        for attempt in range(self.EMERGENCY_TRIES):
+    def _emergency_sender(self, ids, command, params=(0.0, 0.0), period=1.0):
+        for attempt in range(self.EMERGENCY_TRIES if period >= 1.0 else int(self.EMERGENCY_TRIES / period)):
             pending = []
             with self.state_lock:
                 for sid in ids:
@@ -798,10 +955,10 @@ class MavlinkBridge:
                 return
             for sid in pending:
                 try:
-                    self._send(self.encoder.command_long_encode(sid, 1, command, attempt, 0, 0, 0, 0, 0, 0, 0), sid)
+                    self._send(self.encoder.command_long_encode(sid, 1, command, attempt, params[0], params[1], 0, 0, 0, 0, 0), sid)
                 except Exception as exc:
                     self._append_log('ERROR', f'Emergency send to system {sid} failed: {exc}')
-            time.sleep(1.0)
+            time.sleep(period)
         with self.state_lock:
             for sid in ids:
                 entry = self.emergency_cmds.get(sid)
@@ -865,6 +1022,17 @@ class MavlinkBridge:
             int(latitude * 1e7), int(longitude * 1e7), altitude))
         with self.state_lock:
             self.state['mission_message'] = f'Sending item {sequence + 1}/{total}'
+
+    def positions(self):
+        """Latest GLOBAL_POSITION_INT of every aircraft: {sid: {lat, lon, alt, vn, ve, vd, hdg, age_s}}."""
+        now = time.time()
+        out = {}
+        for sid, e in list(self.systems.items()):
+            pos = e.get('pos')
+            if pos and now - pos[7] < 10:
+                lat, lon, alt, vn, ve, vd, hdg, t = pos
+                out[str(sid)] = dict(lat=lat, lon=lon, alt=round(alt, 2), vn=vn, ve=ve, vd=vd, hdg=hdg, age_s=round(now - t, 2), t=t)
+        return {'positions': out, 'server_time': now}
 
     def _system(self, sid):
         entry = self.systems.get(sid)
@@ -950,6 +1118,13 @@ class MavlinkBridge:
                 entry['hb'].append(entry['last_rx'])
         except Exception:
             pass
+        if message_type == 'V2_EXTENSION' and message.message_type == PAIRING_MESSAGE_TYPE:
+            if message.target_system == 255 and self.on_pairing is not None:
+                try:
+                    self.on_pairing(bytes(message.payload))
+                except Exception:
+                    pass
+            return
         if message_type == 'V2_EXTENSION' and message.message_type == FLEET_MESSAGE_TYPE:
             if message.target_system == 255 and message.target_component == 190:
                 self.fleet_radio.receive(message.get_srcSystem(),bytes(message.payload))
@@ -1000,6 +1175,12 @@ class MavlinkBridge:
             elif message_type == 'STATUSTEXT':
                 self._handle_status_text(message)
             elif message_type == 'GLOBAL_POSITION_INT':
+                # Per aircraft (2026-12-05): the gateway sends this at 2 Hz with velocity; the Operations map
+                # glides each drone between fixes instead of jumping every ~2.5 s with the full status.
+                entry = self._system(int(message.get_srcSystem()))
+                entry['pos'] = (message.lat / 1e7, message.lon / 1e7, message.relative_alt / 1000.0,
+                                message.vx / 100.0, message.vy / 100.0, message.vz / 100.0,
+                                None if message.hdg == 65535 else message.hdg / 100.0, time.time())
                 self.state.update({
                     'latitude': message.lat / 1e7,
                     'longitude': message.lon / 1e7,
@@ -1097,7 +1278,7 @@ class MavlinkBridge:
         try:
             for _ in range(200):
                 try:
-                    packet, _ = self.diagnostics_socket.recvfrom(4096, socket.MSG_DONTWAIT)
+                    packet, _ = osnet.recv_nowait(self.diagnostics_socket, 4096)
                     if getattr(self, 'mode', None) == 'real':
                         continue    # local diagnostics come from the simulation only
                 except (BlockingIOError, InterruptedError):
@@ -1128,9 +1309,7 @@ class MavlinkBridge:
                     self.rx_bytes += len(raw)      # radio RX was never counted: Links showed 0 KB/s
                     frames = self._radio_frames(raw)
                     self.rx_packets += len(frames)
-                    with self.lock:
-                        for msg in frames:
-                            self._handle(msg)
+                    self._deliver(frames)
             except Exception:
                 time.sleep(0.02)
         elif self.conn_type == 'udp' and self.socket:
@@ -1140,15 +1319,23 @@ class MavlinkBridge:
                 # gateway's telemetry rate, and fleet replies then arrived seconds late.
                 for _ in range(500 if readable else 0):
                     try:
-                        datagram, sender = self.socket.recvfrom(65535, socket.MSG_DONTWAIT)
+                        datagram, sender = osnet.recv_nowait(self.socket)     # also on Windows (2026-12-24)
                     except (BlockingIOError, InterruptedError):
                         break
                     self.rx_bytes += len(datagram)
                     self.rx_packets += 1
                     with self.lock:
                         for msg in self.encoder.parse_buffer(datagram) or []:
+                            if self._ground_station(msg):
+                                continue
+                            source = 0 if msg.get_type() == 'BAD_DATA' else int(msg.get_srcSystem())
+                            if 0 < source < 255 and not self._claim(source, None):
+                                continue          # this drone is on an extra link
                             self._handle(msg)
                             self._follow_drone(sender, msg)
+                            src = msg.get_srcSystem() if msg.get_type() != 'BAD_DATA' else 0
+                            if 0 < src < 255 and self.udp_peers.get(src) != sender and msg.get_type() == 'HEARTBEAT':
+                                self.udp_peers[src] = sender      # where this drone talks from
             except Exception:
                 time.sleep(0.02)
         else:
@@ -1161,45 +1348,8 @@ class MavlinkBridge:
         to its announced length, swallowing the start of the next good frame (22 of 33 intact frames
         recovered on a real capture). Here a frame with a bad checksum costs one byte: the scan moves
         one byte on and finds the next frame start, so every intact frame is decoded."""
-        buf = self.rx_buf + raw
-        out, i, n = [], 0, len(buf)
-        while i < n:
-            j1, j2 = buf.find(b'\xfd', i), buf.find(b'\xfe', i)
-            j = min(x for x in (j1, j2, n) if x >= 0)
-            if j >= n:
-                i = n
-                break
-            if buf[j] == 0xfd:
-                if n - j < 10:
-                    i = j
-                    break
-                flags = buf[j + 2]
-                if flags & ~1 or buf[j + 3] & ~1:       # unknown incompat/compat flags: not a frame start
-                    self.rx_bad += 1
-                    i = j + 1
-                    continue
-                size = 12 + buf[j + 1] + (13 if flags & 1 else 0)
-            else:
-                if n - j < 6:
-                    i = j
-                    break
-                size = 8 + buf[j + 1]
-            if n - j < size:
-                i = j                                   # wait for the rest of this frame
-                break
-            try:
-                msg = self.encoder.decode(bytearray(buf[j:j + size]))
-            except Exception:
-                self.rx_bad += 1
-                i = j + 1                               # damaged: resync one byte later
-                continue
-            if msg.get_type().startswith('UNKNOWN_'):   # no checksum possible: junk, not a frame
-                self.rx_bad += 1
-                i = j + 1
-                continue
-            out.append(msg)
-            i = j + size
-        self.rx_buf = buf[i:][-4096:]
+        out, self.rx_buf, bad = scan_frames(self.encoder.decode, self.rx_buf + raw)
+        self.rx_bad += bad
         return out
 
     def _serial_lost(self, exc):
@@ -1223,7 +1373,7 @@ class MavlinkBridge:
         # Only the SAME radio: _init_serial stored its /dev/serial/by-id name, which survives a replug
         # (ttyUSB0 -> ttyUSB1). Never another device (an FC plugged in for QGC must not get GCS traffic).
         port = self.serial_port
-        if not os.path.exists(port):
+        if not osnet.serial_present(port):
             return
         try:
             conn = serial.Serial(port, baudrate=self.serial_baud, timeout=0.05, write_timeout=SERIAL_WRITE_TIMEOUT_S)
@@ -1243,6 +1393,8 @@ class MavlinkBridge:
 
     def close(self):
         self.running = False
+        if self.extra is not None:
+            self.extra.close()
         self.worker.join(timeout=1.0)
         with self.lock:
             if self.serial_conn:

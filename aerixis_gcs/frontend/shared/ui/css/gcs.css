@@ -428,6 +428,7 @@ details[open]>summary::before{content:"▾ "}
 .drone-marker.stale{background:#8592a4}
 .drone-marker svg{width:16px;height:16px}
 .geo-marker{width:18px;height:18px;border-radius:50% 50% 50% 0;transform:rotate(-45deg);background:linear-gradient(140deg,#ff7d87,#d93b48);border:2px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,.35)}
+.geo-marker.geo-delivered{background:linear-gradient(140deg,#6ee7a0,#1f9d5a)}
 .station-marker{width:13px;height:13px;border:2px solid #9b6cf6;background:#fff;transform:rotate(45deg);border-radius:2px}
 .leaflet-tooltip{font:600 11px var(--font);border-radius:6px;padding:2px 7px;box-shadow:0 2px 6px rgba(0,0,0,.15);border:1px solid rgba(0,0,0,.08)}
 
@@ -1056,3 +1057,500 @@ html.oc-open .app{transform:scale(.965);filter:blur(4px) saturate(.8);opacity:.3
 .lq-bar.warn>i{background:var(--warn)}.lq-bar.bad>i{background:var(--bad)}
 .lq b.ok{color:var(--ok)}.lq b.warn{color:var(--warn)}.lq b.bad{color:var(--bad)}
 .progress.bad>span{background:var(--bad)}
+
+/* ===== Operations console, redesigned 2026-12-05: full-page map, live glass cards over it ===== */
+.oc { position: relative; height: 100%; min-height: 0; overflow: hidden; }
+.oc > .map { position: absolute; inset: 0; height: auto; border: 0; border-radius: 0; z-index: 0; }
+.oc-top { position: absolute; top: 10px; left: 10px; right: 10px; z-index: 600; display: flex; gap: 10px; align-items: flex-start; pointer-events: none; }
+.oc-top > * { pointer-events: auto; }
+.oc-top-left { display: flex; flex-direction: column; gap: 6px; max-width: min(760px, 70%); }
+.oc-summary { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; padding: 6px 10px; border-radius: 12px;
+  background: var(--glass); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); border: 1px solid var(--line); font-size: 12px; }
+.oc .mission-time { margin: 0; backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); background: var(--glass); }
+.oc-tools { margin-left: auto; display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; padding: 6px; border-radius: 12px;
+  background: var(--glass); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); border: 1px solid var(--line); }
+.oc-cards { position: absolute; z-index: 550; left: 10px; top: 118px; bottom: 56px; width: 372px; overflow: auto; display: flex; flex-direction: column;
+  gap: 8px; padding-right: 4px; scrollbar-width: thin; }
+.oc-cards.hidden { display: none; }
+.oc-card { --dc: var(--accent); position: relative; padding: 9px 10px 8px 14px; border-radius: 14px; cursor: pointer; font-size: 12px;
+  background: color-mix(in srgb, var(--glass) 88%, transparent); backdrop-filter: blur(18px) saturate(1.3); -webkit-backdrop-filter: blur(18px) saturate(1.3);
+  border: 1px solid color-mix(in srgb, var(--dc) 35%, var(--line)); box-shadow: 0 6px 20px rgba(0,0,0,.18); transition: border-color .15s, transform .15s; }
+.oc-card::before { content: ''; position: absolute; left: 0; top: 8px; bottom: 8px; width: 4px; border-radius: 4px; background: var(--dc); }
+.oc-card.sel { border-color: var(--dc); box-shadow: 0 0 0 1px var(--dc), 0 8px 24px rgba(0,0,0,.25); }
+.oc-card.stale { opacity: .78; }
+.oc-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.oc-head b { font-size: 13px; }
+.oc-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--dc); box-shadow: 0 0 0 3px color-mix(in srgb, var(--dc) 25%, transparent); }
+.oc-now { display: flex; gap: 6px; align-items: center; margin: 4px 0 6px; font-weight: 600; }
+.oc-lane { font: 600 11px 'JetBrains Mono', monospace; padding: 1px 6px; border-radius: 6px; background: color-mix(in srgb, var(--dc) 22%, transparent); }
+.oc-stale { margin-left: auto; color: var(--warn); font-size: 11px; }
+.oc-abort, .oc-issue { margin: 0 0 5px; padding: 3px 7px; border-radius: 8px; font-size: 11px; }
+.oc-abort, .oc-issue.bad { background: color-mix(in srgb, var(--bad) 18%, transparent); color: var(--bad); }
+.oc-issue.warn { background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn); }
+.oc-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; }
+.oc-tile { display: flex; flex-direction: column; gap: 1px; padding: 5px 7px; border-radius: 9px; min-width: 0;
+  background: color-mix(in srgb, var(--text, #fff) 5%, transparent); border: 1px solid color-mix(in srgb, var(--line) 70%, transparent); }
+.oc-tile .oc-v { font: 700 13px 'JetBrains Mono', monospace; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.oc-tile small { font-size: 10.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.oc-l { font-size: 10px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.oc-batt { display: block; height: 4px; border-radius: 3px; background: color-mix(in srgb, var(--muted) 25%, transparent); overflow: hidden; margin-top: 3px; }
+.oc-batt > span { display: block; height: 4px; background: var(--muted); }
+.oc-batt.ok > span { background: var(--ok); } .oc-batt.warn > span { background: var(--warn); } .oc-batt.bad > span { background: var(--bad); }
+/* Map controls clear of the cards and the tool bar */
+.oc .leaflet-top.leaflet-left { left: 384px; top: 118px; }
+.oc .leaflet-top.leaflet-right { top: 58px; }
+.oc.nocards .leaflet-top.leaflet-left { left: 0; }
+.oc-row { margin-top: 5px; font-size: 11.5px; line-height: 1.35; }
+.oc-row.mono { font-size: 11px; }
+.oc-links { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 6px; }
+.oc-chip { font: 600 10.5px 'JetBrains Mono', monospace; padding: 1px 6px; border-radius: 6px; border: 1px solid var(--line); }
+.oc-chip.ok { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 45%, transparent); }
+.oc-chip.bad { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 45%, transparent); }
+.oc-log { margin-top: 5px; font-size: 10.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.oc-log.warn { color: var(--warn); } .oc-log.bad { color: var(--bad); }
+.oc-drawer { position: absolute; z-index: 560; left: 392px; right: 10px; bottom: 10px; border: 1px solid var(--line); border-radius: 14px; overflow: hidden;
+  box-shadow: 0 8px 30px rgba(0,0,0,.25); }
+.oc-drawer.closed { left: auto; width: auto; }
+.oc-drawer.closed .bar > :not(button):not(b) { display: none; }
+.oc .ops-drawer .body, .oc .ops-drawer .body-scroll { height: min(340px, 42vh); }
+.oc.nocards .oc-drawer { left: 10px; }
+@media (max-width: 900px) {
+  .oc-cards { width: auto; right: 10px; top: auto; bottom: 56px; max-height: 46%; }
+  .oc-drawer { left: 10px; }
+  .oc-top-left { max-width: 100%; }
+}
+
+/* ===== Operations console v2 (2026-12-05): dark professional GCS over a MapLibre map ===== */
+.ox { --ox-bg: rgba(10, 16, 30, .62); --ox-bg2: rgba(16, 24, 42, .72); --ox-line: rgba(148, 163, 184, .22); --ox-text: #e6edf7; --ox-muted: #93a3bb;
+  --ox-ok: #34d399; --ox-warn: #fbbf24; --ox-bad: #f87171; --ox-info: #60a5fa;
+  position: relative; height: 100%; min-height: 0; overflow: hidden; overflow: clip; background: #0b1220; color: var(--ox-text); }
+.ox > .map { position: absolute; inset: 0; height: auto; border: 0; border-radius: 0; }
+.ox-glass { background: var(--ox-bg); backdrop-filter: blur(14px) saturate(1.2); -webkit-backdrop-filter: blur(14px) saturate(1.2);
+  border: 1px solid var(--ox-line); border-radius: 12px; color: var(--ox-text); box-shadow: 0 8px 28px rgba(0, 0, 0, .35); }
+.ox .ok { color: var(--ox-ok); } .ox .warn { color: var(--ox-warn); } .ox .bad { color: var(--ox-bad); } .ox .info { color: var(--ox-info); }
+.ox .faint { color: var(--ox-muted); }
+.ox-top { position: absolute; z-index: 5; top: 10px; left: 10px; right: 10px; display: flex; gap: 10px; align-items: flex-start; pointer-events: none; }
+.ox-top > * { pointer-events: auto; }
+.ox-top-left { display: flex; flex-direction: column; gap: 6px; }
+.ox-summary { display: flex; gap: 12px; align-items: center; padding: 7px 12px; font: 600 12px 'JetBrains Mono', monospace; }
+.ox-summary b { letter-spacing: .12em; color: var(--ox-info); }
+.ox .mission-time { margin: 0; padding: 6px 12px; }
+.ox .mission-time .mt-drone { background: rgba(255, 255, 255, .07); }
+.ox-tools { margin-left: auto; display: flex; gap: 6px; padding: 5px; flex-wrap: wrap; justify-content: flex-end; }
+.ox-btn { background: rgba(255, 255, 255, .06); color: var(--ox-text); border: 1px solid var(--ox-line); border-radius: 8px; padding: 5px 10px;
+  font: 600 12px inherit; cursor: pointer; display: inline-flex; gap: 6px; align-items: center; }
+.ox-btn:hover { background: rgba(96, 165, 250, .18); border-color: rgba(96, 165, 250, .5); }
+.ox-btn.danger { color: var(--ox-bad); border-color: rgba(248, 113, 113, .5); }
+.ox-btn svg { width: 14px; height: 14px; }
+/* bottom fleet bar: compact cards */
+.ox-fleet { position: absolute; z-index: 5; left: 10px; right: 10px; bottom: 26px; display: flex; gap: 8px; overflow-x: auto; padding-bottom: 2px;
+  justify-content: center; pointer-events: none; scrollbar-width: thin; }
+.ox-mini { --dc: #60a5fa; pointer-events: auto; flex: 0 0 auto; width: clamp(210px, 23vw, 300px); text-align: left; cursor: pointer; color: var(--ox-text);
+  background: var(--ox-bg); backdrop-filter: blur(14px) saturate(1.2); -webkit-backdrop-filter: blur(14px) saturate(1.2);
+  border: 1px solid var(--ox-line); border-top: 3px solid var(--dc); border-radius: 12px; padding: 7px 9px 8px; box-shadow: 0 8px 24px rgba(0, 0, 0, .35);
+  transition: transform .12s, border-color .12s; }
+.ox-mini:hover { transform: translateY(-2px); }
+.ox-mini.sel { border-color: var(--dc); box-shadow: 0 0 0 1px var(--dc), 0 10px 28px rgba(0, 0, 0, .45); }
+.ox-mini.stale { opacity: .72; }
+.ox-mini.alarm { border-color: var(--ox-bad); animation: ox-pulse 1.2s infinite; }
+@keyframes ox-pulse { 50% { box-shadow: 0 0 0 3px rgba(248, 113, 113, .45); } }
+.ox-mini-head { display: flex; gap: 7px; align-items: center; margin-bottom: 6px; min-width: 0; }
+.ox-mini-head b { font-size: 13px; white-space: nowrap; }
+.ox-state { margin-left: auto; font-size: 11px; color: var(--ox-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ox-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--dc); box-shadow: 0 0 10px var(--dc); flex: none; display: inline-block; }
+.ox-mini-row { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; }
+.ox-m { display: flex; flex-direction: column; align-items: center; padding: 3px 2px; border-radius: 8px; background: rgba(255, 255, 255, .05); min-width: 0; }
+.ox-m span { font: 600 9.5px 'JetBrains Mono', monospace; letter-spacing: .08em; color: var(--ox-muted); }
+.ox-m b { font: 700 13px 'JetBrains Mono', monospace; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.ox-m small { font-size: 9.5px; color: var(--ox-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.ox-m.bat b { color: #34d399; } .ox-m.bat.warn b { color: var(--ox-warn); } .ox-m.bat.bad b { color: var(--ox-bad); }
+.ox-m.sat b { color: #22d3ee; } .ox-m.sat.warn b { color: var(--ox-warn); } .ox-m.sat.bad b { color: var(--ox-bad); }
+.ox-m.mode b { color: #a78bfa; font-size: 11px; } .ox-m.pkg b { color: #fbbf24; } .ox-m.spd b { color: #60a5fa; }
+/* left detail panel */
+.ox-detail { --dc: #60a5fa; position: absolute; z-index: 6; left: 10px; top: 104px; bottom: 120px; width: 360px; overflow: auto; padding: 10px 12px;
+  transform: translateX(-110%); opacity: 0; transition: transform .25s ease, opacity .25s ease; border-left: 3px solid var(--dc); font-size: 12px; scrollbar-width: thin; }
+.ox-detail:not(.open) { visibility: hidden; pointer-events: none; transition: transform .25s ease, opacity .25s ease, visibility 0s .25s; }
+.ox-detail.open { transform: none; opacity: 1; }
+.ox-detail-head { display: flex; gap: 7px; align-items: center; }
+.ox-detail-head b { font-size: 15px; }
+.ox-x { background: rgba(255, 255, 255, .06); border: 1px solid var(--ox-line); color: var(--ox-text); border-radius: 7px; padding: 2px 7px;
+  font: 700 11px 'JetBrains Mono', monospace; cursor: pointer; }
+.ox-x.on { color: var(--ox-warn); border-color: rgba(251, 191, 36, .5); }
+.ox-now { display: flex; gap: 8px; align-items: center; margin: 8px 0; font-weight: 600; font-size: 13px; flex-wrap: wrap; }
+.ox-lane { font: 600 11px 'JetBrains Mono', monospace; padding: 1px 7px; border-radius: 6px; background: color-mix(in srgb, var(--dc) 30%, transparent); }
+.ox-warn { color: var(--ox-warn); font-size: 11px; }
+.ox-issue { padding: 4px 8px; border-radius: 8px; margin-bottom: 5px; font-size: 11.5px; }
+.ox-issue.bad { background: rgba(248, 113, 113, .16); color: var(--ox-bad); }
+.ox-issue.warn { background: rgba(251, 191, 36, .14); color: var(--ox-warn); }
+.ox-sec { --sc: #60a5fa; margin-top: 8px; padding: 7px 9px; border-radius: 10px; background: rgba(255, 255, 255, .04); border-left: 2px solid var(--sc); }
+.ox-sec h4 { margin: 0 0 4px; font: 700 10.5px 'JetBrains Mono', monospace; letter-spacing: .12em; text-transform: uppercase; color: var(--sc); }
+.ox-sec dl { display: grid; grid-template-columns: 110px 1fr; gap: 2px 8px; margin: 0; }
+.ox-sec dt { color: var(--ox-muted); }
+.ox-sec dd { margin: 0; font: 600 12px 'JetBrains Mono', monospace; }
+.ox-sec.c-blue { --sc: #60a5fa; } .ox-sec.c-green { --sc: #34d399; } .ox-sec.c-cyan { --sc: #22d3ee; } .ox-sec.c-amber { --sc: #fbbf24; }
+.ox-sec.c-violet { --sc: #a78bfa; } .ox-sec.c-pink { --sc: #f472b6; } .ox-sec.c-grey { --sc: #94a3b8; }
+.ox-log { font: 11px 'JetBrains Mono', monospace; color: var(--ox-muted); margin-top: 2px; }
+.ox-actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 10px; }
+.ox .oc-batt { margin-top: 6px; background: rgba(255, 255, 255, .12); }
+/* right drawer: live tree, BT execution, links */
+.ox-drawer { position: absolute; z-index: 6; top: 104px; bottom: 120px; right: 10px; width: min(760px, calc(100% - 400px)); display: flex; flex-direction: column;
+  overflow: hidden; transition: transform .25s ease, opacity .25s ease; }
+.ox-drawer.closed { transform: translateX(110%); opacity: 0; pointer-events: none; visibility: hidden; transition: transform .25s ease, opacity .25s ease, visibility 0s .25s; }
+.ox-drawer-bar { display: flex; gap: 8px; align-items: center; padding: 7px 10px; border-bottom: 1px solid var(--ox-line); }
+.ox-tabs { display: flex; gap: 4px; }
+.ox-tabs button { background: transparent; color: var(--ox-muted); border: 1px solid transparent; border-radius: 7px; padding: 3px 9px; cursor: pointer; font-weight: 600; }
+.ox-tabs button.on { color: var(--ox-text); background: rgba(96, 165, 250, .18); border-color: rgba(96, 165, 250, .45); }
+.ox-drawer-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 300px; }
+.ox-drawer-body .ox-tree, .ox-drawer-body .tree-box { height: 100%; border: 0; border-right: 1px solid var(--ox-line); border-radius: 0; background: transparent; }
+.ox-drawer-scroll { flex: 1; min-height: 0; overflow: auto; padding: 10px 12px; }
+.ox .ops-detail { color: var(--ox-text); }
+/* MapLibre: drones, controls, popups */
+.gl-drone { --dc: #60a5fa; cursor: pointer; display: flex; flex-direction: column; align-items: center; }
+.gl-drone-icon { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; background: rgba(10, 16, 30, .75);
+  border: 2px solid var(--dc); box-shadow: 0 0 14px var(--dc); color: var(--dc); transition: transform .2s linear; }
+.gl-drone-icon svg { width: 18px; height: 18px; }
+.gl-drone.sel .gl-drone-icon { box-shadow: 0 0 0 4px rgba(255, 255, 255, .35), 0 0 18px var(--dc); }
+.gl-drone.stale .gl-drone-icon { opacity: .5; filter: grayscale(.7); }
+.gl-drone-tag { margin-top: 3px; padding: 1px 6px; border-radius: 6px; background: rgba(10, 16, 30, .78); color: #e6edf7; font: 600 10.5px 'JetBrains Mono', monospace;
+  white-space: nowrap; border: 1px solid rgba(148, 163, 184, .3); }
+.gl-seg { display: flex; overflow: hidden; border-radius: 9px !important; background: rgba(10, 16, 30, .72) !important; border: 1px solid rgba(148, 163, 184, .3);
+  backdrop-filter: blur(10px); margin-top: 6px !important; }
+.gl-seg button { background: transparent; border: 0; color: #cbd5e1; padding: 5px 10px; font: 600 11.5px inherit; cursor: pointer; }
+.gl-seg button.on { background: rgba(96, 165, 250, .35); color: #fff; }
+.ox .maplibregl-ctrl-group { background: rgba(10, 16, 30, .72); border: 1px solid rgba(148, 163, 184, .3); }
+.ox .maplibregl-ctrl-group button .maplibregl-ctrl-icon { filter: invert(1); }
+.ox .maplibregl-ctrl-top-left { top: 104px; left: 380px; }
+.ox .maplibregl-ctrl-top-right { top: 54px; right: 0; display: flex; flex-direction: column; align-items: flex-end; }
+.ox .maplibregl-ctrl-bottom-left { bottom: 4px; }
+.gl-pop .maplibregl-popup-content { background: rgba(10, 16, 30, .92); color: #e6edf7; border: 1px solid rgba(148, 163, 184, .35); border-radius: 10px; font-size: 12px; }
+@media (max-width: 900px) {
+  .ox-tools { margin-right: 0; }
+  .ox-detail, .ox-drawer { left: 10px; right: 10px; width: auto; }
+  .ox-mini { width: 260px; }
+}
+.gl-drop { width: 22px; height: 22px; display: grid; place-items: center; border-radius: 6px; background: rgba(10, 16, 30, .7);
+  box-shadow: 0 0 0 2px rgba(245, 158, 11, .55), 0 2px 8px rgba(0, 0, 0, .4); pointer-events: auto; cursor: help; }
+
+/* ===== Operations v3 (2026-12-06): live speed/altitude sliders, controls top right, equal cards ===== */
+/* map style as a 2x2 box: Satellite | Hybrid / Street | Google satellite */
+.gl-seg.gl-grid { display: grid; grid-template-columns: 1fr 1fr; width: 220px; }
+.gl-seg.gl-grid button { padding: 7px 6px; text-align: center; border-top: 1px solid rgba(148, 163, 184, .18); }
+.gl-seg.gl-grid button:nth-child(-n+2) { border-top: 0; }
+.gl-seg.gl-grid button:nth-child(odd) { border-right: 1px solid rgba(148, 163, 184, .18); }
+.ox .maplibregl-ctrl-top-right { top: 54px; right: 10px; gap: 0; }
+.ox .maplibregl-ctrl-top-right .maplibregl-ctrl { margin: 6px 0 0 !important; }
+.ox .maplibregl-ctrl-top-right .maplibregl-ctrl-group { border-radius: 9px; overflow: hidden; }
+/* fleet slider strip on the RIGHT edge, under the map controls (2026-12-06: user) */
+.ox-tune { position: absolute; z-index: 6; right: 10px; top: 262px; bottom: 120px; width: 84px; padding: 6px 5px; display: flex; flex-direction: column;
+  transition: transform .25s ease, opacity .25s ease; }
+.ox-tune.closed { transform: translateX(130%); opacity: 0; pointer-events: none; visibility: hidden; transition: transform .25s ease, opacity .25s ease, visibility 0s .25s; }
+.ox-tune-hide { position: absolute; top: 4px; right: 4px; padding: 0 5px; font-size: 12px; line-height: 16px; }
+.ox-tune .tn { flex: 1; min-height: 0; gap: 4px; }
+.ox-tune .tn-val { font-size: 13px; }
+.ox-tune .tn-title { font-size: 9.5px; }
+.ox-tune .tn-reset { font-size: 9.5px; padding: 3px 0; }
+.ox-tune-tab { position: absolute; z-index: 6; right: 0; top: 50%; transform: translateY(-50%); border-radius: 10px 0 0 10px !important; border-right: 0;
+  padding: 10px 6px; display: flex; flex-direction: column; gap: 6px; cursor: pointer; font: 700 10px 'JetBrains Mono', monospace; letter-spacing: .1em; }
+.ox-tune-tab span:first-child { color: #60a5fa; } .ox-tune-tab span:last-child { color: #22d3ee; }
+.ox-tune-tab.closed { display: none; }
+.ox.tune-open .ox-drawer { right: 102px; width: min(760px, calc(100% - 500px)); }
+/* slider pair (fleet strip and the drone panel) */
+.tn { display: flex; flex-direction: column; align-items: stretch; gap: 6px; color: var(--ox-text); }
+.tn.off { opacity: .45; pointer-events: none; }
+.tn-title { font: 700 10.5px 'JetBrains Mono', monospace; letter-spacing: .12em; color: #22d3ee; text-transform: uppercase; }
+.ox-tune .tn-title { text-align: left; padding-left: 2px; }
+.tn-cols { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+.tn-col { display: flex; flex-direction: column; align-items: center; min-height: 0; }
+.tn-label { font: 700 9.5px 'JetBrains Mono', monospace; letter-spacing: .1em; color: var(--ox-muted); }
+.tn-val { font: 700 15px 'JetBrains Mono', monospace; line-height: 1.15; }
+.tn-altitude .tn-val { color: #22d3ee; } .tn-speed .tn-val { color: #60a5fa; }
+.tn-unit { font-size: 9.5px; color: var(--ox-muted); }
+.tn-track { flex: 1; min-height: 120px; display: flex; justify-content: center; padding: 6px 0; }
+.tn-range { writing-mode: vertical-lr; direction: rtl; width: 26px; height: 100%; margin: 0; cursor: ns-resize; accent-color: var(--tc); background: transparent; }
+.tn-range::-webkit-slider-runnable-track { width: 8px; border-radius: 4px;
+  background: linear-gradient(to top, color-mix(in srgb, var(--tc) 30%, #0b1220) 0%, var(--tc) var(--pct, 0%), rgba(255, 255, 255, .09) var(--pct, 0%), rgba(255, 255, 255, .09) 100%); }
+.tn-range::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: 22px; height: 12px; border-radius: 6px; background: var(--tc);
+  margin-left: -7px; box-shadow: 0 0 10px var(--tc), 0 0 0 2px rgba(10, 16, 30, .8); }
+.tn-range { -webkit-appearance: none; appearance: none; }
+.tn-range::-moz-range-track { width: 8px; border-radius: 4px; background: rgba(255, 255, 255, .09); }
+.tn-range::-moz-range-progress { width: 8px; border-radius: 4px; background: linear-gradient(to top, color-mix(in srgb, var(--tc) 30%, #0b1220), var(--tc)); }
+.tn-range::-moz-range-thumb { width: 22px; height: 12px; border-radius: 6px; background: var(--tc); border: 0; }
+.tn-note { font: 600 10px 'JetBrains Mono', monospace; white-space: nowrap; min-height: 13px; }
+.tn-note.ok { color: var(--ox-ok); } .tn-note.bad { color: var(--ox-bad); } .tn-note.info { color: var(--ox-info); } .tn-note.faint { color: var(--ox-muted); }
+.tn-reset { background: rgba(255, 255, 255, .06); color: var(--ox-text); border: 1px solid var(--ox-line); border-radius: 7px; padding: 4px 0;
+  font: 700 10.5px 'JetBrains Mono', monospace; letter-spacing: .1em; cursor: pointer; }
+.tn-reset:hover { background: rgba(34, 211, 238, .18); border-color: rgba(34, 211, 238, .5); }
+.tn-warn { font-size: 10.5px; color: var(--ox-warn); line-height: 1.3; }
+.ox-tune .tn-warn { font-size: 9.5px; }
+/* the pair inside the drone panel: two compact horizontal rows (2026-12-06, user: the tall pair took too much room) */
+.tn.horizontal { display: grid; grid-template-columns: 1fr auto; gap: 4px 8px; align-items: center; }
+.tn.horizontal .tn-title { grid-column: 1 / -1; }
+.tn.horizontal .tn-cols { display: flex; flex-direction: column; gap: 4px; grid-column: 1; }
+.tn.horizontal .tn-col { display: grid; grid-template-columns: 28px 1fr 34px 46px; grid-template-areas: 'label track val note';
+  align-items: center; gap: 0 6px; }
+.tn.horizontal .tn-label { grid-area: label; }
+.tn.horizontal .tn-val { grid-area: val; font-size: 13px; text-align: right; }
+.tn.horizontal .tn-unit { display: none; }
+.tn.horizontal .tn-note { grid-area: note; font-size: 9.5px; overflow: hidden; text-overflow: ellipsis; }
+.tn.horizontal .tn-track { grid-area: track; min-height: 0; height: 22px; padding: 0; flex: none; display: flex; align-items: center; }
+.tn.horizontal .tn-range { writing-mode: horizontal-tb; direction: ltr; width: 100%; height: 18px; cursor: ew-resize; }
+.tn.horizontal .tn-range::-webkit-slider-runnable-track { width: auto; height: 7px;
+  background: linear-gradient(to right, color-mix(in srgb, var(--tc) 30%, #0b1220) 0%, var(--tc) var(--pct, 0%), rgba(255, 255, 255, .09) var(--pct, 0%), rgba(255, 255, 255, .09) 100%); }
+.tn.horizontal .tn-range::-webkit-slider-thumb { width: 12px; height: 18px; margin-left: 0; margin-top: -5.5px; }
+.tn.horizontal .tn-range::-moz-range-track { width: auto; height: 7px; }
+.tn.horizontal .tn-range::-moz-range-progress { height: 7px; background: linear-gradient(to right, color-mix(in srgb, var(--tc) 30%, #0b1220), var(--tc)); }
+.tn.horizontal .tn-reset { grid-column: 2; grid-row: 2; align-self: stretch; padding: 0 8px; font-size: 9.5px; }
+.tn.horizontal .tn-warn { grid-column: 1 / -1; }
+.ox-tune-sec { padding: 6px 9px; }
+/* equal-shape fleet cards, the whole PX4 mode visible */
+.ox-fleet { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(240px, 300px); justify-content: center; }
+.ox-mini { width: auto; }
+.ox-m.mode b { font-size: 10.5px; letter-spacing: -.02em; }
+.ox:fullscreen { height: 100vh; }
+@media (max-width: 900px) {
+  .ox-tune { bottom: 200px; top: 230px; }
+}
+/* Operations full window (2026-12-06): inside AERIXIS, not the laptop's full screen. Animated: the menu column
+   shrinks to 0 and the top bar slides up (the map and every card on it follow smoothly); page-live.js flies the
+   emergency / flight buttons between the menu and the map card (FLIP). */
+.app.ops-anim { transition: grid-template-columns .42s cubic-bezier(.2, .8, .2, 1) !important; }
+.app.ops-anim .topbar { transition: margin-top .42s cubic-bezier(.2, .8, .2, 1), transform .22s ease; }
+.app.ops-full { grid-template-columns: 0px 1fr !important; }
+.app.ops-full > .side { overflow: hidden; min-width: 0; pointer-events: none; }
+.app.ops-full > .side-scrim { display: none; }
+.app.ops-full .topbar { margin-top: -57px; box-shadow: 0 8px 28px rgba(0, 0, 0, .35); transition: margin-top .42s cubic-bezier(.2, .8, .2, 1), transform .22s ease; }
+.app.ops-full.top-peek .topbar { transform: translateY(57px); }
+.app.ops-full .main { height: 100vh; grid-column: 2; grid-row: 1; }
+.app.ops-full > .side { grid-column: 1; grid-row: 1; }
+/* emergency + link + flight controls on the map (only in full window): a handle at the top centre; hovering it
+   slides the whole card down from the top (2026-12-06, user). The drone panel stays on the left, clear of it. */
+.ox-ctl { display: none; position: absolute; z-index: 8; left: 50%; top: 8px; width: min(780px, calc(100% - 40px)); max-height: calc(100% - 140px);
+  overflow: auto; padding: 10px; scrollbar-width: thin; transform: translate(-50%, calc(-100% - 24px)); opacity: 0;
+  transition: transform .32s cubic-bezier(.2, .8, .2, 1), opacity .25s ease; }
+.ox.has-ctl .ox-ctl { display: block; }
+.ox-ctl.shown { transform: translate(-50%, 0); opacity: 1; }
+.ox-ctl-tab { display: none; position: absolute; z-index: 7; left: 50%; top: 0; transform: translateX(-50%); gap: 6px; padding: 4px 6px 5px;
+  border-radius: 0 0 12px 12px !important; border-top: 0; transition: opacity .2s ease, transform .25s ease; }
+.ox.has-ctl .ox-ctl-tab { display: flex; }
+.ox-ctl-tab.hidden { opacity: 0; pointer-events: none; transform: translate(-50%, -100%); }
+.ox-ctl-em { height: 26px; padding: 0 10px; border-radius: 8px; border: 1px solid rgba(248, 113, 113, .6); background: rgba(248, 113, 113, .16);
+  color: #f87171; font: 700 11.5px inherit; cursor: pointer; white-space: nowrap; }
+.ox-ctl-em:hover { background: rgba(248, 113, 113, .3); }
+.ox-ctl-open { height: 26px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--ox-line); background: rgba(255, 255, 255, .06); color: var(--ox-text);
+  cursor: pointer; font: 700 11px 'JetBrains Mono', monospace; letter-spacing: .06em; white-space: nowrap; }
+.ox-ctl-open:hover { background: rgba(96, 165, 250, .18); border-color: rgba(96, 165, 250, .5); }
+/* wide toolbar layout: link + Emergency on one row, the buttons in 6 columns */
+.ox-ctl .ox-ctl-head { flex-direction: row !important; align-items: center; }
+.ox-ctl .ox-ctl-head .pill { flex: 1; width: auto !important; }
+.ox-ctl .ox-ctl-head .em-btn { width: 200px !important; flex: none; }
+.ox-ctl .fc-grid { display: grid !important; grid-template-columns: repeat(6, minmax(0, 1fr)) !important; gap: 6px; }
+.ox-ctl .fc-grid .fc-btn { grid-column: span 1; }
+.ox-ctl .fc-grid .fc-btn.fc-wide { grid-column: span 2; }
+.ox-ctl-head { display: flex; flex-direction: column; gap: 6px; margin-bottom: 6px; }
+.ox-ctl-head .pill { width: 100%; height: 30px; padding: 0 12px; font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; justify-content: center; background: rgba(255, 255, 255, .06); border-color: var(--ox-line); color: var(--ox-text); }
+.ox-ctl-head .em-btn { width: 100%; justify-content: center; height: 34px; font-weight: 700; }
+.ox-ctl-head .em-btn span { display: inline !important; }
+.ox-ctl #flight-controls { padding: 0; }
+.ox-ctl .fc-btn { white-space: nowrap; }
+.ox-ctl .fc-text { overflow: visible; text-overflow: clip; }
+.ox-ctl #flight-controls .side-div { display: none; }
+.app.side-collapsed .ox-ctl .fc-text { display: inline; }
+.app.side-collapsed .ox-ctl .fc-grid { grid-template-columns: 1fr 1fr; }
+.app.side-collapsed .ox-ctl .fc-btn, .app.side-collapsed .ox-ctl .fc-btn.fc-half { grid-template-columns: auto 1fr; justify-items: start; padding: 0 10px; }
+.ox-full-btn.on { border-color: rgba(96, 165, 250, .6); background: rgba(96, 165, 250, .2); }
+@media (max-width: 900px) { .ox-ctl .fc-grid { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; } .ox-ctl .ox-ctl-head { flex-wrap: wrap; } }
+
+/* fleet summary and mission time side by side, compact (2026-12-06, user) */
+.ox-top-left { flex-direction: row !important; align-items: stretch; gap: 6px; flex-wrap: wrap; max-width: calc(50% - 118px); }
+.ox-summary { padding: 4px 9px; gap: 7px; font-size: 10.5px; white-space: nowrap; }
+.ox .mission-time .faint { font-size: 10px; }
+.ox .mission-time { padding: 4px 10px; font-size: 11px; display: flex; flex-direction: column; justify-content: center; }
+.ox .mission-time:empty { display: none; }
+.ox .mission-time .mt-head { gap: 8px; }
+.ox .mission-time .mt-clock { font-size: 14px; }
+.ox .mission-time .mt-drones { gap: 4px; margin-top: 3px; flex-wrap: wrap; }
+.ox .mission-time .mt-drone { font-size: 10.5px; padding: 1px 6px; }
+.ox-detail { top: 60px; }
+.ox-drawer { top: 60px; }
+.ox-btn.go { color: #34d399; border-color: rgba(52, 211, 153, .55); background: rgba(52, 211, 153, .12); font-weight: 700; }
+.ox-btn.go:hover { background: rgba(52, 211, 153, .25); border-color: rgba(52, 211, 153, .8); }
+
+/* ===== Kill switch (2026-12-06) ===== */
+.ox-btn.kill, .ox-ctl-kill { color: #fff; background: linear-gradient(180deg, #b91c1c, #7f1d1d); border: 1px solid #ef4444; font-weight: 800; letter-spacing: .04em; }
+.ox-btn.kill:hover, .ox-ctl-kill:hover { background: linear-gradient(180deg, #dc2626, #991b1b); }
+.ox-ctl-kill { height: 26px; padding: 0 10px; border-radius: 8px; cursor: pointer; font-size: 11.5px; white-space: nowrap; }
+.ks-back { position: fixed; inset: 0; z-index: 1000; background: rgba(5, 8, 15, .72); backdrop-filter: blur(4px); display: grid; place-items: center; padding: 16px; }
+.ks-box { width: min(720px, 100%); max-height: calc(100vh - 32px); overflow: auto; background: #0f1626; color: #e6edf7; border: 1px solid #7f1d1d;
+  border-radius: 16px; box-shadow: 0 0 0 1px rgba(239, 68, 68, .25), 0 24px 70px rgba(0, 0, 0, .6); padding: 16px 18px; font-size: 13px; }
+.ks-head { display: flex; align-items: center; gap: 10px; font-size: 17px; letter-spacing: .08em; color: #f87171; }
+.ks-head.crit { color: #fbbf24; }
+.ks-skull { font-size: 22px; }
+.ks-x { background: rgba(255, 255, 255, .06); border: 1px solid rgba(148, 163, 184, .3); color: #e6edf7; border-radius: 8px; width: 30px; height: 30px; cursor: pointer; font-size: 16px; }
+.ks-lead { color: #cbd5e1; margin: 8px 0 12px; }
+.ks-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+.ks-drone { --dc: #60a5fa; display: grid; gap: 4px; justify-items: start; text-align: left; padding: 12px; border-radius: 12px; cursor: pointer;
+  background: rgba(255, 255, 255, .04); border: 2px solid rgba(148, 163, 184, .25); color: #e6edf7; transition: border-color .12s, background .12s, transform .12s; }
+.ks-drone:hover { transform: translateY(-1px); border-color: var(--dc); }
+.ks-drone b { font-size: 15px; }
+.ks-drone small { color: #93a3bb; font: 600 11px 'JetBrains Mono', monospace; }
+.ks-drone .ks-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--dc); box-shadow: 0 0 10px var(--dc); }
+.ks-drone .ks-mark { font: 700 10px 'JetBrains Mono', monospace; letter-spacing: .1em; color: #64748b; }
+.ks-drone.on { border-color: #ef4444; background: rgba(239, 68, 68, .16); }
+.ks-drone.on .ks-mark { color: #f87171; }
+.ks-drone.stale { opacity: .6; }
+.ks-row { display: flex; gap: 8px; align-items: center; margin-top: 14px; flex-wrap: wrap; }
+.ks-btn { background: rgba(255, 255, 255, .06); color: #e6edf7; border: 1px solid rgba(148, 163, 184, .35); border-radius: 9px; padding: 8px 14px; cursor: pointer; font-weight: 600; }
+.ks-btn.danger { background: #991b1b; border-color: #ef4444; color: #fff; font-weight: 800; }
+.ks-btn:disabled { opacity: .45; cursor: not-allowed; }
+.ks-warn { margin: 10px 0; padding: 12px 14px; border-radius: 12px; background: rgba(239, 68, 68, .12); border: 1px solid rgba(239, 68, 68, .5); color: #fecaca; line-height: 1.5; }
+.ks-warn p { margin: 0 0 6px; } .ks-warn b { color: #fff; }
+.ks-chips { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; }
+.ks-chip { padding: 3px 10px; border-radius: 999px; background: #7f1d1d; color: #fff; font-weight: 700; font-size: 12px; }
+.ks-hold { position: relative; overflow: hidden; width: 100%; height: 58px; border-radius: 12px; border: 2px solid #ef4444; background: #450a0a; color: #fff;
+  font: 800 15px 'JetBrains Mono', monospace; letter-spacing: .14em; cursor: pointer; user-select: none; touch-action: none; }
+.ks-hold span { position: relative; }
+.ks-hold .ks-fill { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: linear-gradient(90deg, #b91c1c, #ef4444); }
+.ks-hold:focus-visible { outline: 3px solid #fbbf24; outline-offset: 2px; }
+
+/* ===== Mission actions widget: Start all / Fly again / KILL, tucked away on the right edge (2026-12-06) ===== */
+.ox-act-tab { position: absolute; z-index: 7; right: 0; top: calc(50% + 46px); border-radius: 10px 0 0 10px !important; border-right: 0;
+  padding: 9px 6px; display: flex; flex-direction: column; gap: 6px; cursor: pointer; font: 700 10px 'JetBrains Mono', monospace; letter-spacing: .1em; }
+.ox-act-tab .go { color: #34d399; } .ox-act-tab .kill { color: #f87171; }
+.ox-act-tab.on { background: rgba(30, 41, 59, .9); }
+.ox-act { position: absolute; z-index: 8; right: 44px; top: calc(50% + 30px); width: 168px; padding: 8px; display: flex; flex-direction: column; gap: 6px;
+  transform: translateX(16px); opacity: 0; pointer-events: none; visibility: hidden;
+  transition: transform .25s cubic-bezier(.2, .8, .2, 1), opacity .2s ease, visibility 0s .25s; }
+.ox-act.shown { transform: none; opacity: 1; pointer-events: auto; visibility: visible; transition: transform .25s cubic-bezier(.2, .8, .2, 1), opacity .2s ease; }
+.ox-act-title { font: 700 9.5px 'JetBrains Mono', monospace; letter-spacing: .14em; color: var(--ox-muted); }
+.ox-act-note { font-size: 11px; color: var(--ox-muted); padding: 2px 2px 0; }
+.ox-act-sep { height: 1px; background: var(--ox-line); margin: 2px 0; }
+.ox-act-btn { height: 34px; border-radius: 9px; cursor: pointer; font: 700 12.5px inherit; letter-spacing: .02em; }
+.ox-act-btn.go { color: #34d399; border: 1px solid rgba(52, 211, 153, .55); background: rgba(52, 211, 153, .12); }
+.ox-act-btn.go:hover { background: rgba(52, 211, 153, .26); }
+.ox-act-btn.kill { color: #fff; border: 1px solid #ef4444; background: linear-gradient(180deg, #b91c1c, #7f1d1d); font-weight: 800; letter-spacing: .08em; }
+.ox-act-btn.kill:hover { background: linear-gradient(180deg, #dc2626, #991b1b); }
+/* slider strip open: the strip ends higher and the widget sits under it, above the Copilot button */
+.ox.tune-open .ox-tune { bottom: 200px; }
+.ox.tune-open .ox-act-tab { top: auto; bottom: 112px; }
+.ox.tune-open .ox-act { top: auto; bottom: 100px; }
+/* Kill switch in the flight controls (menu + Operations Controls card) */
+.fc-btn.fc-kill { --fc: #ef4444; color: #fff; background: linear-gradient(180deg, #b91c1c, #7f1d1d); border-color: #ef4444; font-weight: 800; letter-spacing: .06em; }
+.fc-btn.fc-kill:hover { background: linear-gradient(180deg, #dc2626, #991b1b); }
+.fc-btn.fc-kill .fc-ic { font-size: 15px; text-align: center; }
+/* Mission widget: Upload all + Start mission */
+.ox-act-btn.up { color: #60a5fa; border: 1px solid rgba(96, 165, 250, .55); background: rgba(96, 165, 250, .12); }
+.ox-act-btn.up:hover { background: rgba(96, 165, 250, .26); }
+.ox-act-btn:disabled { opacity: .4; cursor: not-allowed; }
+
+/* ===== Responsive Operations (2026-12-06) ===== */
+@media (max-width: 1280px) {
+  .ox-fleet { grid-auto-columns: minmax(210px, 260px); }
+  .ox-m b { font-size: 12px; }
+  .ox-tools .ox-btn { padding: 4px 8px; font-size: 11.5px; }
+  .ox-top-left { max-width: calc(50% - 110px); }
+}
+@media (max-width: 1024px) {
+  .ox-top { flex-wrap: wrap; }
+  .ox-top-left { max-width: none; flex: 1 1 100%; }
+  .ox-tools { margin-left: 0; }
+  .ox .maplibregl-ctrl-top-right { top: 96px; }
+  .gl-seg.gl-grid { width: 180px; }
+  .ox-tune { top: 290px; width: 76px; }
+  .ox-detail, .ox-drawer { top: 96px; }
+  .ox-ctl-tab { top: auto; bottom: 0; border-radius: 12px 12px 0 0 !important; border-top: 1px solid var(--ox-line); border-bottom: 0; }
+  .ox-ctl { top: auto; bottom: 8px; transform: translate(-50%, calc(100% + 24px)); }
+  .ox-ctl.shown { transform: translate(-50%, 0); }
+  .ox-fleet { bottom: 40px; }
+}
+@media (max-width: 900px) {
+  .ox-detail { left: 10px !important; right: auto; width: min(380px, calc(100% - 110px)); top: 96px; bottom: 150px; }
+  .ox-drawer { left: 10px; right: 10px; width: auto; }
+  .ox-fleet { justify-content: start; grid-auto-columns: minmax(200px, 240px); padding: 0 2px 2px; }
+  .ox-ctl .fc-grid { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
+  .ox-ctl .fc-grid .fc-btn.fc-wide { grid-column: span 2; }
+}
+@media (max-width: 600px) {
+  .ox-summary { font-size: 9.5px; gap: 6px; padding: 4px 8px; white-space: normal; flex-wrap: wrap; }
+  .ox .mission-time { font-size: 10px; }
+  .ox-tools { gap: 4px; padding: 3px; }
+  .ox-tools .ox-btn { padding: 3px 6px; font-size: 10.5px; }
+  .ox .maplibregl-ctrl-top-right { top: 132px; }
+  .gl-seg.gl-grid { width: 150px; }
+  .gl-seg.gl-grid button { padding: 5px 4px; font-size: 10.5px; }
+  .ox-tune { top: 300px; bottom: 170px; width: 70px; }
+  .ox.tune-open .ox-tune { bottom: 230px; }
+  .ox-detail { top: 132px; font-size: 11.5px; width: calc(100% - 20px); }
+  .ox-fleet { grid-auto-columns: minmax(180px, 200px); bottom: 44px; }
+  .ox-mini { padding: 5px 6px 6px; }
+  .ox-m small { display: none; }
+  .ox-act { width: 150px; }
+  .ks-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ks-box { padding: 12px; }
+}
+.ox-act-btn.dim { opacity: .5; }
+
+/* ===== 3D drones in the 3D map view (2026-12-06) ===== */
+.gl-3d-drones .gl-drone { display: none; }
+.gl3d-labels { position: absolute; inset: 0; pointer-events: none; z-index: 2; overflow: hidden; }
+.gl3d-label { --dc: #60a5fa; position: absolute; left: 0; top: 0; pointer-events: auto; cursor: pointer; white-space: nowrap;
+  padding: 1px 7px; border-radius: 6px; background: rgba(10, 16, 30, .8); color: #e6edf7; font: 600 10.5px 'JetBrains Mono', monospace;
+  border: 1px solid var(--dc); box-shadow: 0 0 10px color-mix(in srgb, var(--dc) 45%, transparent); will-change: transform; }
+.gl3d-label.sel { box-shadow: 0 0 0 2px rgba(255, 255, 255, .45), 0 0 14px var(--dc); }
+.gl3d-label.stale { opacity: .55; }
+
+/* Live detection view (2026-12-13, detectview.js): every drone's onboard detection video, split per drone. */
+.dv-ic{background:linear-gradient(140deg,#5aa2ff,#2f7de1)}
+.dv-body{display:flex}
+.dv-grid{flex:1;display:grid;gap:8px;padding:8px;min-height:0}
+.dv-grid[hidden]{display:none}
+.dv-tile{position:relative;margin:0;min-width:0;min-height:0;border-radius:12px;overflow:hidden;background:#05080f;
+  border:1px solid var(--line);display:flex;align-items:center;justify-content:center}
+.dv-tile.bad{border-color:var(--bad)}
+.dv-img{width:100%;height:100%;object-fit:contain;display:block}
+.dv-cap{position:absolute;left:8px;bottom:8px;display:flex;align-items:center;gap:8px;padding:4px 10px;border-radius:9px;
+  font-size:12px;color:#fff;background:rgba(5,8,15,.68);backdrop-filter:blur(6px)}
+.dv-cap .mono{font-family:var(--mono);opacity:.75}
+.dv-state{color:#7ee2a8}
+.dv-tile.bad .dv-state{color:#ff9b8f}
+/* Operations: small detection video box on the map (2026-12-13, detectpip.js). Bottom-left corner; .pip-big swaps
+   it with the map (video full size, the map in the small box). --pip-w / --pip-h are set from the drone count. */
+.ox-pip{position:absolute;z-index:5;left:10px;bottom:40px;width:var(--pip-w,360px);height:var(--pip-h,241px);padding:0;
+  border-radius:12px;overflow:hidden;cursor:pointer;box-shadow:0 10px 30px rgba(0,0,0,.45);background:#05080f}
+.ox-pip[hidden],.ox-pip-note[hidden]{display:none}
+.ox-pip-grid{position:absolute;inset:0;padding:0;gap:2px}
+.ox-pip .dv-tile{border-radius:0;border:0}
+.ox-pip .dv-cap{left:6px;bottom:6px;gap:6px;padding:2px 8px;font-size:11px;border-radius:7px}
+.ox-pip .dv-cap .mono{display:none}
+.ox-pip-note{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:14px;text-align:center;
+  font-size:12px;color:var(--ox-muted,#93a3bb)}
+.ox-pip-bar{position:absolute;left:0;right:0;top:0;z-index:2;display:flex;align-items:center;gap:5px;padding:6px 6px 14px 10px;
+  background:linear-gradient(rgba(5,8,15,.82),rgba(5,8,15,0));color:#e6edf7;opacity:0;transition:opacity .18s ease;pointer-events:none}
+.ox-pip:hover .ox-pip-bar,.ox-pip:focus-within .ox-pip-bar,.ox-pip:has(.ox-pip-note:not([hidden])) .ox-pip-bar{opacity:1;pointer-events:auto}
+.ox-pip-title{display:flex;align-items:center;gap:6px;font-size:12px;white-space:nowrap}
+.ox-pip-title svg{width:15px;height:15px}
+.ox-pip-count{color:#93a3bb;font-size:11px}
+.ox-pip-btn{width:28px;height:28px;display:grid;place-items:center;padding:0;border-radius:8px;cursor:pointer;color:#e6edf7;
+  background:rgba(15,23,42,.78);border:1px solid rgba(148,163,184,.35)}
+.ox-pip-btn:hover{background:#2f7de1;border-color:#5aa2ff}
+.ox-pip-btn svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.ox.pip-on .ox-fleet{left:calc(var(--pip-w,360px) + 20px)}
+.ox.pip-on .ox-detail{bottom:calc(var(--pip-h,241px) + 50px)}
+.ox.pip-on:not(.pip-big) .maplibregl-ctrl-bottom-left{left:calc(var(--pip-w,360px) + 16px)}
+/* swapped: video full size under the page's cards, the map in the small box (its buttons hidden; a click swaps back) */
+.ox.pip-big .ox-pip{left:0;top:0;right:0;bottom:0;width:auto;height:auto;border-radius:0;z-index:1;cursor:default;box-shadow:none}
+.ox.pip-big .ox-pip-grid{gap:6px;padding:4px}
+.ox.pip-big .ox-pip .dv-tile{border-radius:10px}
+.ox.pip-big .ox-pip .dv-cap{font-size:12.5px;left:auto;right:10px;bottom:auto;top:10px}
+.ox.pip-big .ox-pip .dv-cap .mono{display:inline}
+.ox.pip-big .ox-pip-bar{left:auto;right:10px;top:54px;padding:6px 8px;border-radius:10px;opacity:1;pointer-events:auto;
+  background:rgba(10,16,30,.72);border:1px solid rgba(148,163,184,.3);backdrop-filter:blur(10px)}
+.ox.pip-big > .map{inset:auto;left:10px;bottom:40px;width:var(--pip-w,360px);height:var(--pip-h,241px);z-index:5;border-radius:12px;
+  overflow:hidden;border:1px solid rgba(148,163,184,.35);box-shadow:0 10px 30px rgba(0,0,0,.45)}
+.ox.pip-big > .map .maplibregl-control-container{display:none}
+.ox-pip-mapcover{display:none}
+.ox.pip-big .ox-pip-mapcover{display:block;position:absolute;z-index:6;left:10px;bottom:40px;width:var(--pip-w,360px);height:var(--pip-h,241px);
+  padding:0;border:0;border-radius:12px;background:transparent;cursor:pointer}
+.ox.pip-big .ox-pip-mapcover:hover{outline:2px solid #5aa2ff;outline-offset:-2px}
+.ox-pip-mapcover-tag{position:absolute;top:6px;left:6px;display:flex;align-items:center;gap:5px;padding:3px 9px;border-radius:8px;font-size:11.5px;
+  color:#e6edf7;background:rgba(10,16,30,.78);border:1px solid rgba(148,163,184,.3)}
+.ox-pip-mapcover-tag svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}

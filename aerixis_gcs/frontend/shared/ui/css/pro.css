@@ -1,0 +1,148 @@
+/* AERIXIS Pro (2026-12-24): the look of the ground station. Navy and teal from the AERIXIS logo, flat surfaces, thin lines,
+   one accent. Green, amber and red only ever mean state. Loaded after gcs.css and hallmark.css: it sets their tokens and
+   refines the shared parts, so every page follows. Layout lives in shell.css, the office pages in office.css.
+   Motion explains something (where I am, what is alive, what just changed) and stops with "reduce motion" or .still. */
+
+/* ---------- tokens ---------- */
+:root{
+  --font-display:"Host Grotesk",ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  --font-body:"Host Grotesk",ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  --font-outlier:"Atkinson Hyperlegible Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  --text-display:24px;--text-title:16px;--text-lead:14.5px;--text-md:13.5px;--text-sm:12.5px;--text-xs:11.5px;
+  --radius-card:8px;--radius-input:6px;
+  --dur-micro:120ms;--dur-short:200ms;--dur-long:420ms;--ease-out:cubic-bezier(.2,.8,.2,1);
+
+  --color-paper:#F3F6FA;--color-surface:#FFFFFF;--color-raised:#FFFFFF;--color-well:#EAEFF6;
+  --color-ink:#0E1B30;--color-ink-2:#45566F;--color-ink-3:#66758C;
+  --color-line:#D5DEEA;--color-line-2:#E4EAF2;
+  --color-accent:#087E88;--color-accent-ink:#FFFFFF;--color-accent-wash:#DDF1F2;
+  --color-ok:#178A52;--color-warn:#B26A00;--color-warn-dot:#F0A90A;--color-bad:#C9323D;--color-focus:#0A96A1;
+  --color-side:#0B2347;--color-side-2:#143262;--color-side-ink:#EAF1FA;--color-side-ink-2:#9DB0CC;--color-side-line:#1D3D70;
+  --color-side-accent:#2FD0D6;
+  --shadow-1:0 1px 2px rgba(14,27,48,.05),0 10px 28px -16px rgba(14,27,48,.28);
+  --shadow-2:0 24px 60px -24px rgba(14,27,48,.45);
+}
+:root[data-theme=dark]{
+  --color-paper:#0B1526;--color-surface:#101C31;--color-raised:#16243D;--color-well:#0D182A;
+  --color-ink:#E8EEF7;--color-ink-2:#A9B7CD;--color-ink-3:#8494AD;
+  --color-line:#22324F;--color-line-2:#1A2841;
+  --color-accent:#1FC2C9;--color-accent-ink:#04211F;--color-accent-wash:#0F3440;
+  --color-ok:#35C98A;--color-warn:#F2B033;--color-warn-dot:#F2B033;--color-bad:#F4626B;--color-focus:#4FE0E5;
+  --color-side:#08101E;--color-side-2:#12203A;--color-side-ink:#E8EEF7;--color-side-ink-2:#8FA0BB;--color-side-line:#18263F;
+  --shadow-1:0 14px 34px -20px rgba(0,0,0,.75);--shadow-2:0 30px 70px -28px rgba(0,0,0,.85);
+}
+:root[data-theme=dark][data-shade=midnight]{
+  --color-paper:#060C17;--color-surface:#0A1322;--color-raised:#101B2E;--color-well:#08101C;
+  --color-line:#1A2840;--color-line-2:#131F33;--color-side:#040912;--color-side-2:#0D182B;--color-side-line:#121E33;
+}
+/* A chosen accent (Appearance) also colours the marker in the menu. */
+:root[data-accent=single]{--color-side-accent:color-mix(in srgb,var(--theme-accent) 70%,#fff);--color-accent-ink:var(--on-accent,#fff);
+  --color-accent-wash:color-mix(in srgb,var(--theme-accent) 16%,var(--color-surface))}
+:root[data-accent=multi]{--color-side-accent:color-mix(in srgb,var(--page) 75%,#fff)}
+
+/* ---------- base ---------- */
+body{font-size:var(--text-md);line-height:1.5;font-feature-settings:"tnum" 1,"ss01" 0}
+.mono,.kv dd,.table td.mono,.log{font-family:var(--font-outlier);font-variant-numeric:tabular-nums}
+.faint{color:var(--color-ink-3)}.muted{color:var(--color-ink-2)}
+::-webkit-scrollbar-thumb{background:color-mix(in srgb,var(--color-ink-3) 40%,transparent)}
+:focus-visible{outline:2px solid var(--color-focus);outline-offset:2px;border-radius:4px}
+kbd{display:inline-grid;place-items:center;min-width:20px;height:19px;padding:0 5px;border-radius:4px;border:1px solid var(--color-line);
+  border-bottom-width:2px;background:var(--color-raised);color:var(--color-ink-2);font:500 10.5px/1 var(--font-body)}
+
+/* ---------- pages ---------- */
+.page-wrap{padding:22px 24px 32px}
+.page-intro{margin:0 0 18px;max-width:none}
+.page-intro h2{font-size:var(--text-display);line-height:1.15;letter-spacing:-.02em}
+.page-intro p{font-size:var(--text-lead);max-width:78ch}
+/* Entering a page: its blocks rise in one after the other, once. */
+.page.active:not(.full){animation:none}
+.page.enter:not(.full)>*,.page.enter:not(.full)>div>*{animation:pro-rise var(--dur-long) var(--ease-out) backwards}
+.page.enter:not(.full)>div>:nth-child(2){animation-delay:40ms}
+.page.enter:not(.full)>div>:nth-child(3){animation-delay:80ms}
+.page.enter:not(.full)>div>:nth-child(n+4){animation-delay:120ms}
+@keyframes pro-rise{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+
+/* ---------- cards ---------- */
+.card{border-radius:var(--radius-card);transition:border-color var(--dur-short) var(--ease-out)}
+.card-head{padding:14px 16px 8px;gap:9px}
+.card-head h3,:root[data-theme=dark] .card-head h3{font-size:14px;letter-spacing:-.005em}
+.card-icon svg{width:17px;height:17px}
+:root[data-accent=multi] .card-icon{color:var(--accent)!important}
+.section-title{font-size:15px;font-weight:600}
+.next-bar{border-radius:var(--radius-card)}
+
+/* ---------- controls ---------- */
+.btn{height:34px;padding:0 13px;font-size:var(--text-sm);border-radius:var(--radius-input);white-space:nowrap}
+.btn:hover:not(:disabled){background:var(--color-well);border-color:color-mix(in srgb,var(--color-accent) 45%,var(--color-line))}
+.btn:active:not(:disabled){transform:scale(.98)}
+.btn.sm{height:28px;padding:0 10px}
+.btn.primary:hover:not(:disabled){background:color-mix(in srgb,var(--color-accent) 88%,var(--color-ink))!important}
+.btn.primary svg,.btn.go svg{color:inherit}
+.btn.busy{position:relative}
+a.btn,a.btn:hover{color:var(--color-ink)!important;text-decoration:none!important}
+a.btn.ghost{color:var(--color-ink-2)!important}
+.btn.link{height:auto;padding:0;border:0;background:none!important;color:var(--color-accent);font-weight:600}
+.btn.link:hover{text-decoration:underline;text-underline-offset:3px}
+.seg,.tabs{padding:3px}
+.seg button.active,.tabs button.active{box-shadow:0 1px 2px rgba(0,0,0,.12)!important}
+.pill{height:30px;border-radius:var(--radius-input);padding:0 11px;gap:8px}
+.dot{width:8px;height:8px}
+/* Something that is alive right now sends out one quiet ring. */
+.dot.live,.dot.wait{position:relative}
+.dot.live::after,.dot.wait::after{content:"";position:absolute;inset:0;border-radius:50%;box-shadow:0 0 0 0 currentColor;color:var(--color-ok);animation:pro-ping 2.4s var(--ease-out) infinite}
+.dot.wait,.dot.warn{background:var(--color-warn-dot)}.dot.wait::after{color:var(--color-warn-dot);animation-duration:1.4s}
+.dot.off{background:transparent;box-shadow:inset 0 0 0 1.5px var(--color-ink-3)}
+@keyframes pro-ping{0%{box-shadow:0 0 0 0 color-mix(in srgb,currentColor 55%,transparent)}70%,100%{box-shadow:0 0 0 8px transparent}}
+.switch .slider{transition:background-color var(--dur-short) var(--ease-out)}
+.kv{font-family:var(--font-body)}
+.kv dt{color:var(--color-ink-3)}
+.table th{height:32px}
+/* Tables and single inputs that never got a style of their own (Connect). */
+.tbl{border-collapse:collapse;font-size:var(--text-sm);margin:4px 0 10px}
+.tbl th{text-align:left;font-weight:500;color:var(--color-ink-3);padding:5px 22px 5px 0;border-bottom:1px solid var(--color-line)}
+.tbl td{padding:7px 22px 7px 0;border-bottom:1px solid var(--color-line-2)}
+.tbl tr:last-child td{border-bottom:0}.tbl .dot{display:inline-block;margin-right:7px}
+.nearby input{height:34px;padding:0 10px;border:1px solid var(--color-line);border-radius:var(--radius-input);background:var(--color-well);color:var(--color-ink);font:inherit;font-size:var(--text-sm);min-width:0}
+.nearby .field .row{flex-wrap:nowrap}.nearby .field .row input{flex:0 1 340px}
+#page-connect .cols-connect,#page-connect .card.span-all{margin-bottom:14px}
+/* Icons sit on the middle of the text beside them. */
+:is(.btn,.seg button,.tabs button,.fc-btn)>span:has(>svg:only-child){display:inline-flex;align-items:center}
+.table tbody tr{transition:background-color var(--dur-micro)}
+.table tbody tr:hover td{background:var(--color-well)}
+
+/* A value that just changed lights up once (main.js marks it). */
+.flash{animation:pro-flash .9s var(--ease-out)}
+@keyframes pro-flash{0%{background-color:color-mix(in srgb,var(--color-accent) 26%,transparent)}100%{background-color:transparent}}
+
+/* ---------- floating layers ---------- */
+.glass-dialog[open],.fm-dialog[open]{animation:pro-pop var(--dur-short) var(--ease-out)}
+.glass-dialog::backdrop{background:rgba(6,12,23,.55);animation:pro-fade var(--dur-short) var(--ease-out)}
+@keyframes pro-pop{from{opacity:0;transform:translateY(8px) scale(.985)}to{opacity:1;transform:none}}
+@keyframes pro-fade{from{opacity:0}to{opacity:1}}
+.toasts{bottom:78px;right:92px}                                                    /* above the flight bar and beside the assistant */
+@media (min-width:861px){body:has(.copilot.open) .toasts{right:446px}}
+@media (max-width:860px){.toasts{right:18px}}
+.toast{border-radius:var(--radius-card);animation:pro-in var(--dur-short) var(--ease-out)}
+.toast.out{display:grid;opacity:0;transform:translateX(12px);transition:opacity .2s,transform .2s}
+@keyframes pro-in{from{opacity:0;transform:translateX(16px)}to{opacity:1;transform:none}}
+.notif-panel,.ap-panel{border-radius:10px}
+/* The assistant's button stays above the flight bar: it must never cover the kill switch. copilot.css names it .copilot.cp2, so this has to as well. */
+.copilot.cp2{bottom:78px}
+.cp2 .copilot-panel{height:min(640px,calc(100vh - 170px))}
+.cp2 .copilot-bubble{position:absolute;right:0;bottom:68px;width:max-content}      /* takes no room: the window above it kept a gap */
+body:has(.app.ops-full) .copilot.cp2{bottom:20px}                                   /* full-window map: no flight bar, but the RUN tab */
+body:has(.app.ops-full) .cp2 .copilot-panel{height:min(640px,calc(100vh - 110px))}
+@media (max-width:1280px){.ox.has-ctl .ox-summary{white-space:normal;flex-wrap:wrap;row-gap:0}}      /* two lines, not one under the Emergency handle */
+
+/* ---------- parts the chosen hardware does not have (Settings -> Hardware; session.js sets data-off) ----------
+   Only elements marked data-needs are ever hidden. Flight controls, emergency, telemetry and warnings carry no mark. */
+:root[data-off~=ai] [data-needs~=ai],:root[data-off~=assistant] [data-needs~=assistant],:root[data-off~=camera] [data-needs~=camera],
+:root[data-off~=gimbal] [data-needs~=gimbal],:root[data-off~=hm30] [data-needs~=hm30],:root[data-off~=lora] [data-needs~=lora],
+:root[data-off~=map3d] [data-needs~=map3d],:root[data-off~=mesh] [data-needs~=mesh],:root[data-off~=mk15] [data-needs~=mk15],
+:root[data-off~=network] [data-needs~=network],:root[data-off~=onboard] [data-needs~=onboard],:root[data-off~=payload] [data-needs~=payload],
+:root[data-off~=radio] [data-needs~=radio],:root[data-off~=serial] [data-needs~=serial],:root[data-off~=simulation] [data-needs~=simulation],
+:root[data-off~=swarm] [data-needs~=swarm]{display:none!important}
+
+/* ---------- motion off: the computer is weak, or the operator prefers it ---------- */
+:root.still *,:root.still *::before,:root.still *::after{animation-duration:1ms!important;animation-iteration-count:1!important;animation-delay:0ms!important;transition-duration:1ms!important}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-delay:0ms!important}}

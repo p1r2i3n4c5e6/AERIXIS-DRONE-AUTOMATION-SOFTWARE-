@@ -70,7 +70,7 @@ class LossyLink:
             self.client.receive(1, frame)
 
 
-def setup(drop_up, drop_down, delay=0.0, big=False):
+def link_with(drop_up, drop_down, delay=0.0, big=False):
     manager = Manager(delay, big)
     link = LossyLink(drop_up, drop_down)
     link.client = RadioClient(link.client_send)
@@ -82,7 +82,7 @@ def setup(drop_up, drop_down, delay=0.0, big=False):
 class ResendTests(unittest.TestCase):
     def test_lost_reply_is_recovered_and_command_runs_once(self):
         # The whole first reply is lost: the resend gets the cached reply, the start ran once.
-        manager, link, profile = setup(lambda n: False, lambda n: n <= 1)
+        manager, link, profile = link_with(lambda n: False, lambda n: n <= 1)
         try:
             t0 = time.monotonic()
             result = link.client.request(profile, '/api/mission/start', body={'id': 'm1'}, timeout=25)
@@ -95,7 +95,7 @@ class ResendTests(unittest.TestCase):
     def test_lossy_downlink_reply_is_completed_from_repeats(self):
         """Every 3rd reply chunk is lost (the 2026-11-18 radio: 8 of 10, 8 of 11 arrived). The relay repeats the
         same frames, the client merges them: the status still arrives, well inside the 9 s status limit."""
-        manager, link, profile = setup(lambda n: False, lambda n: n % 3 == 0, big=True)
+        manager, link, profile = link_with(lambda n: False, lambda n: n % 3 == 0, big=True)
         try:
             t0 = time.monotonic()
             result = link.client.request(profile, '/api/status', timeout=9)
@@ -107,7 +107,7 @@ class ResendTests(unittest.TestCase):
             link.relay.close(); manager.close()
 
     def test_silent_aircraft_status_gives_up_after_first_wait(self):
-        manager, link, profile = setup(lambda n: True, lambda n: True)
+        manager, link, profile = link_with(lambda n: True, lambda n: True)
         try:
             t0 = time.monotonic()
             with self.assertRaises(ValueError):
@@ -117,7 +117,7 @@ class ResendTests(unittest.TestCase):
             link.relay.close(); manager.close()
 
     def test_lost_status_request_is_resent_once(self):
-        manager, link, profile = setup(lambda n: n == 1, lambda n: False)
+        manager, link, profile = link_with(lambda n: n == 1, lambda n: False)
         try:
             t0 = time.monotonic()
             self.assertTrue(link.client.request(profile, '/api/status', timeout=9)['ok'])
@@ -127,7 +127,7 @@ class ResendTests(unittest.TestCase):
             link.relay.close(); manager.close()
 
     def test_lost_request_is_resent(self):
-        manager, link, profile = setup(lambda n: n == 1, lambda n: False)
+        manager, link, profile = link_with(lambda n: n == 1, lambda n: False)
         try:   # a command whose request frame was lost: resent, runs once
             self.assertTrue(link.client.request(profile, '/api/mission/reconcile', body={}, timeout=25)['ok'])
             self.assertEqual(manager.runs.get('/api/mission/reconcile'), 1)
@@ -136,7 +136,7 @@ class ResendTests(unittest.TestCase):
 
     def test_slow_command_is_not_run_twice(self):
         # The manager takes 7 s (longer than one wait): resends arrive while it runs and are ignored.
-        manager, link, profile = setup(lambda n: False, lambda n: False, delay=7.0)
+        manager, link, profile = link_with(lambda n: False, lambda n: False, delay=7.0)
         try:
             link.client.request(profile, '/api/mission/cancel', body={}, timeout=25)
             self.assertEqual(manager.runs.get('/api/mission/cancel'), 1)
@@ -144,7 +144,7 @@ class ResendTests(unittest.TestCase):
             link.relay.close(); manager.close()
 
     def test_dead_link_still_times_out(self):
-        manager, link, profile = setup(lambda n: True, lambda n: True)
+        manager, link, profile = link_with(lambda n: True, lambda n: True)
         try:
             t0 = time.monotonic()
             with self.assertRaises(ValueError):
@@ -165,7 +165,7 @@ class UploadTests(unittest.TestCase):
     BODY = {'xml': os.urandom(4000).hex()}
 
     def test_large_upload_over_lossy_uplink_completes(self):
-        manager, link, profile = setup(lambda n: n % 5 == 0, lambda n: False)     # every 5th uplink frame lost
+        manager, link, profile = link_with(lambda n: n % 5 == 0, lambda n: False)     # every 5th uplink frame lost
         try:
             self.assertTrue(link.client.request(profile, '/api/mission/stage', body=self.BODY, timeout=25)['ok'])
             self.assertGreater(link.up, 30, 'upload should span many frames')
@@ -176,7 +176,7 @@ class UploadTests(unittest.TestCase):
     def test_lost_reply_of_an_upload_is_answered_from_the_cache(self):
         # Upload arrives and runs; its reply is lost; every resend then loses one uplink frame.
         from radio_codec import HEADER
-        manager, link, profile = setup(lambda n: False, lambda n: n == 1)
+        manager, link, profile = link_with(lambda n: False, lambda n: n == 1)
         attempts = [0]
 
         def client_send(system, frame):

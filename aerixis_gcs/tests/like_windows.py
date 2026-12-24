@@ -12,6 +12,7 @@ import signal
 import socket
 import sys
 import time
+import types
 
 # The library's own users of these names, loaded while they still exist.
 import concurrent.futures, ctypes, ctypes.wintypes, http.server, platform, shutil, ssl, subprocess, tempfile, urllib.request, uuid, webbrowser  # noqa: E401,F401
@@ -40,6 +41,8 @@ if __name__ == '__main__':
                 delattr(module, name)
     os.environ['PATH'] = os.environ.get('LIKE_WINDOWS_PATH', '/nonexistent')      # no ip, nmcli, bash, pgrep ...
     os.environ['SystemRoot'] = '/nonexistent'
+    if getattr(shutil, '_winapi', 0) is None:            # Python 3.12 asks Windows whether to look in the current folder first
+        shutil._winapi = types.SimpleNamespace(NeedCurrentDirectoryForExePath=lambda name: False)
     sys.platform = 'win32'
     sys.argv = sys.argv[1:]
     sys.path[0] = os.path.dirname(os.path.abspath(sys.argv[0]))

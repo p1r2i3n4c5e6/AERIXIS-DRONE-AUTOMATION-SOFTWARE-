@@ -65,8 +65,8 @@ class LinkQuality(unittest.TestCase):
 
 class UploadProgress(unittest.TestCase):
     def test_upload_reports_chunks_bytes_speed_and_done(self):
-        from test_radio_resend import setup
-        manager, link, profile = setup(lambda n: False, lambda n: False)
+        from test_radio_resend import link_with
+        manager, link, profile = link_with(lambda n: False, lambda n: False)
         seen = []
         stop = threading.Event()
 

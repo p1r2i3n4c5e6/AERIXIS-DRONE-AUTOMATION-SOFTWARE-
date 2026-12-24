@@ -79,10 +79,11 @@ def program(url, size, codec='', env=os.environ, windows=osnet.WINDOWS):
             free.bind(('127.0.0.1', 0))
             port = free.getsockname()[1]
         quiet = ['--dummy-quiet'] if windows else []       # only Windows knows it: without it VLC opens a black text window
-        # Pictures decoded by the graphics card cannot be turned into JPEG there, so the processor decodes them.
+        # Pictures decoded by the graphics card cannot be turned into JPEG there, so the processor decodes them. strict=-1: newer
+        # versions of VLC refuse to make JPEG from a camera's video without it, and then never send a picture (2026-12-25).
         return [vlc, '-I', 'dummy', *quiet, '--no-one-instance', '--rtsp-tcp', '--network-caching=150', '--sout-mux-caching=100',
                 '--avcodec-hw=none', '--no-audio', url, '--sout',
-                f'#transcode{{vcodec=MJPG,vb=8000,width={width},height={height},acodec=none}}:standard{{access=http,mux=mpjpeg,dst=127.0.0.1:{port}/}}'], port
+                f'#transcode{{vcodec=MJPG,venc=avcodec{{strict=-1}},vb=8000,width={width},height={height},acodec=none}}:standard{{access=http,mux=mpjpeg,dst=127.0.0.1:{port}/}}'], port
     return None, 0
 
 
@@ -122,21 +123,23 @@ class Pull:
         self.thread = threading.Thread(target=self._run, name='raw-video', daemon=True)
         self.thread.start()
 
-    def _pipe(self, proc, port):
-        """Where the pictures come from: the program's output, or its port on this computer."""
+    def _pictures(self, proc, port):
+        """The pictures of the program, from its output or from its port on this computer. VLC hangs up after ten seconds without a
+        picture, and on a slow computer its first one takes longer than that: then its port is opened again."""
         if not port:
-            return proc.stdout
-        end = time.monotonic() + self.patience
-        while self.running and proc.poll() is None and time.monotonic() < end:
+            yield from pictures(proc.stdout)
+            return
+        before, end = self.number, time.monotonic() + self.patience
+        while self.running and proc.poll() is None and self.number == before and time.monotonic() < end:
             try:
-                link = socket.create_connection(('127.0.0.1', port), timeout=2)
+                with socket.create_connection(('127.0.0.1', port), timeout=2) as link, link.makefile('rb') as stream:
+                    link.settimeout(self.patience + 5)         # stuck() decides when it takes too long
+                    link.sendall(b'GET / HTTP/1.0\r\n\r\n')
+                    yield from pictures(stream)
             except OSError:
+                pass                                           # not open yet, or hung up
+            if self.number == before:
                 time.sleep(0.2)
-                continue
-            link.settimeout(self.patience + 5)                 # stuck() decides when it takes too long
-            link.sendall(b'GET / HTTP/1.0\r\n\r\n')
-            return link.makefile('rb')
-        return None
 
     def _lost(self, why):
         self.state, self.why = 'lost', why
@@ -160,7 +163,7 @@ class Pull:
                 try:
                     self.proc = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=said, start_new_session=not osnet.WINDOWS,
                                                  creationflags=osnet.NO_WINDOW)
-                    for data in pictures(self._pipe(self.proc, port) or self.proc.stdout):
+                    for data in self._pictures(self.proc, port):
                         self._keep(data)
                         if not self.running:
                             break

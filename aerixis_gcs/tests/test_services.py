@@ -102,6 +102,17 @@ def test_every_answer_carries_the_security_headers(gui):
     assert "'unsafe-inline'" not in policy.split('script-src')[1].split(';')[0]
 
 
+def test_a_status_answer_never_looks_like_a_refusal(gui):
+    """The pages take an answer with "error" for a refused request. The Updates page was empty whenever its list was out of reach."""
+    gui.office.updates.error = gui.office.door.error = 'Something to tell'
+    paths = [p for p in gui.office.GET if p != '/api/hardware/detect']
+    assert len(paths) > 6
+    for path in paths:
+        status, answer = gui.ask(path)
+        assert status != 200 or not isinstance(answer, dict) or 'error' not in answer, path
+    assert gui.ask('/api/updates')[1]['problem'] == gui.ask('/api/lan')[1]['problem'] == 'Something to tell'
+
+
 def test_first_account_signs_in_and_locks_out_other_devices(gui, phone):
     assert gui.ask('/api/session')[1]['role'] == 'observer' and gui.ask('/api/fleet')[0] == 200           # a phone may watch
     status, r = gui.ask('/api/arm', {'drone_ids': 'all', 'arm': False}); assert status == 403 and r['code'] == 'account'

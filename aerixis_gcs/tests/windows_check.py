@@ -166,41 +166,73 @@ def registry(name):
 
 
 def why_no_picture(folder):
-    """The Raw feed failed: its video program once more, by hand and with everything it says, for whoever reads this log."""
+    """The Raw feed failed: VLC again, as the program uses it and in a few other ways at the same time, and everything it says, for
+    whoever reads this log."""
     sys.path[:0] = [str(folder / 'gcs' / 'backend'), str(folder / 'gcs' / 'as2_link')]
     import raw_video
     from fake_camera import FakeCamera
-    with FakeCamera() as camera:
-        command, port = raw_video.program(camera.url, (1280, 720), 'H265/96')
-        said = Path(tempfile.gettempdir()) / 'video_program.txt'
-        extra = ['--file-logging', f'--logfile={said}', '--verbose=2'] if port else []
-        print('       its command:', command, flush=True)
-        began = time.monotonic()
-        proc = subprocess.Popen(command + extra, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-        threading.Timer(25, proc.kill).start()
-        try:
-            stream = proc.stdout
-            while port and proc.poll() is None:
+    ways = {'as the program does it': lambda x: x,
+            'the same, with its log': lambda x: x,
+            'without strict': lambda x: x.replace(',venc=avcodec{strict=-1}', ''),
+            'strict=1': lambda x: x.replace('strict=-1', 'strict=1'),
+            'in the size of the camera': lambda x: re.sub(r',width=\d+,height=\d+', '', x),
+            'with more patience': lambda x: re.sub(r'caching=\d+$', 'caching=1500', x)}
+    told, log, door = dict.fromkeys(ways, 'nothing'), Path(tempfile.mkdtemp()) / 'vlc.txt', free_port()
+
+    def one(way):
+        with FakeCamera() as camera:
+            command, port = raw_video.program(camera.url, (1280, 720), 'H265/96')
+            command = [ways[way](x) for x in command]
+            if 'log' in way:                          # the remote control ends it properly: killed, it loses the end of its log
+                command += ['--file-logging', f'--logfile={log}', '--verbose=2', '--extraintf=rc', '--rc-quiet', f'--rc-host=127.0.0.1:{door}']
+            began, times, size = time.monotonic(), [], 0
+            proc = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            while time.monotonic() < began + 20 and proc.poll() is None and len(times) < 50:
                 try:
-                    link = socket.create_connection(('127.0.0.1', port), 2)
+                    with socket.create_connection(('127.0.0.1', port), 2) as link, link.makefile('rb') as stream:
+                        link.settimeout(max(0.5, began + 20 - time.monotonic()))
+                        link.sendall(b'GET / HTTP/1.0\r\n\r\n')
+                        for data in raw_video.pictures(stream):
+                            times.append(time.monotonic() - began); size = len(data)
+                            if len(times) == 50:
+                                break
                 except OSError:
-                    continue
-                print(f'       its port is open after {time.monotonic() - began:.1f} s', flush=True)
-                link.settimeout(20); link.sendall(b'GET / HTTP/1.0\r\n\r\n'); stream = link.makefile('rb')
-                break
-            start = stream.read(400)
-            print(f'       its first words after {time.monotonic() - began:.1f} s: {start[:300]!r}', flush=True)
-            for number, picture in enumerate(raw_video.pictures(stream)):
-                if number in (0, 25):
-                    print(f'       picture {number} after {time.monotonic() - began:.1f} s, {len(picture)} bytes', flush=True)
-                if number == 25:
-                    break
-        except OSError as exc:
-            print(f'       {exc!r} after {time.monotonic() - began:.1f} s', flush=True)
-        proc.kill()
-        print(f'       it ended with {proc.wait(10)}; the camera had {camera.opened} connection(s)', flush=True)
-        if said.is_file():
-            print('\n'.join('       | ' + x[:220] for x in said.read_text(encoding='utf-8', errors='replace').splitlines()[-90:]), flush=True)
+                    time.sleep(0.3)
+            told[way] = (f'{len(times)} pictures' + (f', the first after {times[0]:.1f} s, the last {size} bytes' if times else '')
+                         + ('' if proc.poll() is None else f', it ended by itself with {proc.poll()}') + f', {camera.opened} connection(s) to the camera')
+            if 'log' in way:
+                try:
+                    with socket.create_connection(('127.0.0.1', door), 2) as link:
+                        link.sendall(b'shutdown\r\n'); proc.wait(5)
+                except (OSError, subprocess.TimeoutExpired):
+                    pass
+            proc.kill(); proc.wait(10)
+    threads = [threading.Thread(target=one, args=(way,)) for way in ways]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(45)
+    for way, text in told.items():
+        print(f'       VLC {way}: {text}', flush=True)
+    if log.is_file():
+        lines = [x for x in log.read_text(encoding='utf-8', errors='replace').splitlines() if not re.search(r'lua|art finder|meta|hotkeys|playlist|interface', x, re.I)]
+        print('\n'.join('       | ' + x[:220] for x in lines[:220]), flush=True)
+
+
+def free_port():
+    with socket.socket() as free:
+        free.bind(('127.0.0.1', 0))
+        return free.getsockname()[1]
+
+
+def corner_colour(path):
+    """What the corner of a picture looks like to Windows, as (red, green, blue)."""
+    script = ("Add-Type -AssemblyName System.Drawing; $c = (New-Object System.Drawing.Bitmap '%s').GetPixel(10, 10); "
+              "Write-Output ('{0} {1} {2}' -f $c.R, $c.G, $c.B)" % str(path.resolve()).replace("'", "''"))
+    try:
+        return tuple(int(x) for x in run(['powershell', '-NoProfile', '-NonInteractive', '-Command', script], 60)[1].split()[:3])
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        return exc
 
 
 def check_second_address(folder):
@@ -249,6 +281,9 @@ def check_installer(setup, results):
         check_raw_feed(url, check, results / 'raw_feed.jpg')
         if len(failed) > before:
             why_no_picture(folder)
+        else:
+            shot = results / 'raw_feed.jpg'
+            print(f"       its corner is {corner_colour(shot)}, dark blue is (9, 33, 67){', marked as limited range' if b'CS=ITU601' in shot.read_bytes()[:800] else ''}", flush=True)
     else:
         print('       VLC is not installed here: the Raw feed was not tried', flush=True)
 

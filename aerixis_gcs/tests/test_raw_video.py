@@ -132,17 +132,20 @@ def test_a_camera_that_drops_out_keeps_its_place_and_a_false_one_goes(raw):
 
 
 # Like VLC: its port is open and answers at once, the first picture comes much later (a whole picture every two seconds, then it
-# holds the first ones back). On a real Windows it was cut off just before that, again and again (2026-12-25).
+# holds the first ones back), and it hangs up when there is none for some time. One argument per connection: how long it waits.
 SLOW_VLC = """import socket, sys, time
 door = socket.create_server(('127.0.0.1', int(sys.argv[1])))
-link, _ = door.accept(); link.recv(1000)
-link.sendall(b'HTTP/1.0 200 OK\\r\\nContent-type: application/octet-stream\\r\\n\\r\\n'); time.sleep(float(sys.argv[2]))
+for turn, wait in enumerate(sys.argv[2:], 3):
+    link, _ = door.accept(); link.recv(1000)
+    link.sendall(b'HTTP/1.0 200 OK\\r\\nContent-type: application/octet-stream\\r\\n\\r\\n'); time.sleep(float(wait))
+    if turn < len(sys.argv): link.close()
 while True:
     link.sendall(b'\\r\\n--7b3\\r\\nContent-Type: image/jpeg\\r\\nContent-Length: 5\\r\\n\\r\\n1|vlc'); time.sleep(0.02)
 """
 
 
-def test_a_video_program_with_a_slow_start_is_not_cut_off(raw, monkeypatch):
+@pytest.mark.parametrize('waits', [['2.5'], ['0.4', '0.4', '1']])
+def test_a_video_program_with_a_slow_start_is_not_cut_off(raw, monkeypatch, waits):
     monkeypatch.setattr(raw_video, 'STUCK_S', 0.5)
 
     def make(url, size, codec=''):
@@ -150,7 +153,7 @@ def test_a_video_program_with_a_slow_start_is_not_cut_off(raw, monkeypatch):
             free.bind(('127.0.0.1', 0))
             port = free.getsockname()[1]
         started.append(port)
-        return [sys.executable, '-c', SLOW_VLC, str(port), '2.5'], port
+        return [sys.executable, '-c', SLOW_VLC, str(port), *waits], port
     started = []
     page = Page(raw([camera(1)], make=make))
     states = []
@@ -232,6 +235,7 @@ def test_windows_without_gstreamer_uses_ffmpeg_or_vlc(tmp_path, monkeypatch):
     vlc = tmp_path / 'VideoLAN' / 'VLC' / 'vlc.exe'; vlc.parent.mkdir(parents=True); vlc.write_text('')
     command, port = program('rtsp://192.168.144.25:8554/main.264', (960, 540), env={'PROGRAMFILES': str(tmp_path)}, windows=True)
     assert command[0] == str(vlc) and '--dummy-quiet' in command and f'dst=127.0.0.1:{port}/' in command[-1] and port > 1024
+    assert command[-1].startswith('#transcode{vcodec=MJPG,venc=avcodec{strict=-1},') and ',width=960,height=540,' in command[-1]
     assert program('rtsp://192.168.144.25:8554/main.264', (960, 540), env={}, windows=True) == (None, 0)
 
 

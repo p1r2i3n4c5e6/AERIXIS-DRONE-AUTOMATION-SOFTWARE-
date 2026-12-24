@@ -87,7 +87,7 @@ def test_version_order():
 def test_stable_users_see_stable_only_and_beta_users_both(make):
     u = make(Net([release('1.4.5'), release('1.6.0-beta.3', 'beta', tested='130 tests'), release('1.5.0', important=True)]))
     s = u.check()
-    assert s['available']['version'] == '1.5.0' and s['available']['channel'] == 'stable' and s['available']['important'] and not s['error']
+    assert s['available']['version'] == '1.5.0' and s['available']['channel'] == 'stable' and s['available']['important'] and not s['problem']
     assert s['available']['features'][0]['title'] == 'Networks page' and [r['version'] for r in s['releases']] == ['1.6.0-beta.3', '1.5.0', '1.4.5']
     assert s['try_out']['version'] == '1.6.0-beta.3' and s['releases'][0]['channel'] == 'beta'       # shown, but not offered
     assert u.set_settings(channel='beta')['available']['version'] == '1.6.0-beta.3' and u.snapshot()['available']['tested'] == '130 tests'
@@ -102,11 +102,11 @@ def test_the_build_server_can_only_add_test_versions(tmp_path):
         def get(self, url, limit=0): return (test if 'test' in url else stable).get(url)
     both = Both([]); u = up.Updater(tmp_path, '1.4.5', http=both, key=KEY, feed=URL, kind='deb', downloads=tmp_path / 'u',
                                     test_key=ed25519.public_key(robot), test_feed='https://example.org/feed-test.json')
-    s = u.check(); assert not s['error'] and s['available']['version'] == '1.5.0' and s['available']['tested'] == 'flown'   # not the 9.0.0
+    s = u.check(); assert not s['problem'] and s['available']['version'] == '1.5.0' and s['available']['tested'] == 'flown'   # not the 9.0.0
     assert s['try_out']['version'] == '9.0.0' and s['try_out']['channel'] == 'beta'
     u.set_settings(channel='beta'); assert u.snapshot()['available']['version'] == '9.0.0' and u.snapshot()['try_out'] is None
     test.sig = Net([release('9.0.0')], seed=SEED).sig; s = u.check()                       # signed with the wrong key: refused, stable still read
-    assert 'not signed' in s['error'] and [r['version'] for r in s['releases']] == ['1.5.0']
+    assert 'not signed' in s['problem'] and [r['version'] for r in s['releases']] == ['1.5.0']
 
 
 def test_nothing_published_yet_is_no_error_for_test_versions(tmp_path):
@@ -117,15 +117,15 @@ def test_nothing_published_yet_is_no_error_for_test_versions(tmp_path):
             if 'test' in url: raise urllib.error.HTTPError(url, 404, 'x', {}, None)
             return Net.get(self, url)
     u = up.Updater(tmp_path, '1.4.5', http=Gone([release('1.5.0')]), key=KEY, feed=URL, kind='deb', test_key=KEY, test_feed='https://example.org/test.json')
-    assert u.check()['error'] == '' and u.snapshot()['available']['version'] == '1.5.0'
+    assert u.check()['problem'] == '' and u.snapshot()['available']['version'] == '1.5.0'
 
 
 def test_a_forged_or_older_list_is_ignored(make):
     for net, text in ((Net([release('9.9.9')], seed=bytes(32)), 'not signed by AERIXIS'), (Net([release('9.9.9')], made=50), 'older update list')):
         u = make(Net([release('1.4.5')])); u.check(); u.http = net; s = u.check()
-        assert text in s['error'] and s['available'] is None
-    net = Net([release('1.5.0')]); net.data = net.data.replace(b'1.5.0', b'1.5.1'); assert 'not signed' in make(net).check()['error']
-    u = make(Net([release('1.5.0')])); u.key = b''; assert 'switched off' in u.check()['error'] and u.snapshot()['on'] is False
+        assert text in s['problem'] and s['available'] is None
+    net = Net([release('1.5.0')]); net.data = net.data.replace(b'1.5.0', b'1.5.1'); assert 'not signed' in make(net).check()['problem']
+    u = make(Net([release('1.5.0')])); u.key = b''; assert 'switched off' in u.check()['problem'] and u.snapshot()['on'] is False
 
 
 def test_only_safe_files_are_taken_from_the_list():
@@ -137,13 +137,13 @@ def test_download_continues_after_a_break_and_is_checked(make, monkeypatch):
     monkeypatch.setattr(up.time, 'sleep', lambda s: None)
     net = Net([release('1.5.0')]); u = make(net); u.check(); net.cut = 300_000
     u.download('1.5.0'); monkeypatch.undo(); s = finish(u)
-    assert s['ready'] == '1.5.0' and not s['error'] and [c[1] for c in net.calls] == [0, 300_000]
+    assert s['ready'] == '1.5.0' and not s['problem'] and [c[1] for c in net.calls] == [0, 300_000]
     assert u.ready[1].read_bytes() == FILE
 
 
 def test_a_changed_installer_is_deleted(make):
     net = Net([release('1.5.0')]); net.file = FILE[:-1] + b'?'; u = make(net); u.check(); u.download('1.5.0'); s = finish(u)
-    assert s['ready'] is None and 'damaged or was changed' in s['error'] and not list(u.folder.iterdir())
+    assert s['ready'] is None and 'damaged or was changed' in s['problem'] and not list(u.folder.iterdir())
 
 
 def test_install_only_on_the_ground_and_unchanged(make, monkeypatch):
@@ -161,7 +161,7 @@ def test_install_only_on_the_ground_and_unchanged(make, monkeypatch):
 def test_half_replaced_lists_are_read_again(make):
     net = Net([release('1.5.0')]); u = make(net); right, answers = net.sig, [b'AAAA', None]
     net.get = lambda url, limit=0: (answers.pop(0) or right) if url.endswith('.sig') else net.data       # the old signature first
-    s = u.check(); assert s['available']['version'] == '1.5.0' and not s['error'] and not answers
+    s = u.check(); assert s['available']['version'] == '1.5.0' and not s['problem'] and not answers
 
 
 @pytest.mark.parametrize('installed', [True, False])
@@ -182,7 +182,7 @@ def test_ubuntu_opens_again_only_after_a_real_install(make, tmp_path, monkeypatc
         if installed:
             assert Server.pid.wait(5) and done.read_text().splitlines() == [f'installed {u.ready[1]}', 'opened'] and not u.error
         else:
-            assert Server.pid.poll() is None and 'opened' not in done.read_text() and 'Not installed' in u.snapshot()['error']
+            assert Server.pid.poll() is None and 'opened' not in done.read_text() and 'Not installed' in u.snapshot()['problem']
     finally:
         Server.pid.kill()
 
@@ -195,5 +195,5 @@ def test_a_source_folder_is_never_replaced(make):
 def test_no_internet_is_said_plainly(make):
     class Off(Net):
         def get(self, url, limit=0): raise OSError('unreachable')
-    assert make(Off([])).check()['error'] == 'No internet connection to the update server'
+    assert make(Off([])).check()['problem'] == 'No internet connection to the update server'
     with pytest.raises(ValueError, match='HTTPS'): up.Http().open('http://example.org/x')

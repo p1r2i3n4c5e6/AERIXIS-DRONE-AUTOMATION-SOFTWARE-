@@ -39,10 +39,10 @@ export const page = {
   render() {
     const d = this.data, a = d.available, admin = session.can('admin'), local = session.data?.local !== false, flying = (d.flying || []).length;
     const check = h('button', { class: `btn${d.busy === 'checking' ? ' busy' : ''}`, onclick: () => this.post('/api/updates/check', {}) }, h('span', { html: icon('refresh'), style: { display: 'contents' } }), 'Check now');
-    const now = h('div', { class: 'up-now' }, h('div', { class: `up-mark${a ? ' has' : ''}`, html: icon(a ? 'update' : 'check') }), h('div', {}, h('h3', {}, a ? `Version ${a.version} is ready` : d.checked && !d.error ? 'You have the newest version' : `Version ${d.version}`),
+    const now = h('div', { class: 'up-now' }, h('div', { class: `up-mark${a ? ' has' : ''}`, html: icon(a ? 'update' : 'check') }), h('div', {}, h('h3', {}, a ? `Version ${a.version} is ready` : d.checked && !d.problem ? 'You have the newest version' : `Version ${d.version}`),
       h('p', {}, `Installed: ${d.version} · checked ${ago(d.checked)}`)), h('span', { class: 'grow' }), check);
     const out = [now];
-    if (d.error) out.push(h('div', { class: 'note-line' }, h('span', { html: icon('info') }), h('span', {}, d.error)));
+    if (d.problem) out.push(h('div', { class: 'note-line' }, h('span', { html: icon('info') }), h('span', {}, d.problem)));
     this.bar = null;
     if (a) {
       const folder = d.kind === 'folder', ready = d.ready === a.version;
@@ -81,7 +81,7 @@ export const page = {
     if (!ready) {
       if (!(await this.post('/api/updates/download', { version: a.version }))) return;
       const wait = async () => { for (;;) { await new Promise(r => setTimeout(r, 700)); this.at = 0; await this.load(); if (!this.data.busy) return this.data.ready === a.version; } };
-      if (!(await wait())) { toast('Not downloaded', this.data.error || 'Try again.', 'bad', 9000); return; }
+      if (!(await wait())) { toast('Not downloaded', this.data.problem || 'Try again.', 'bad', 9000); return; }
     }
     const r = await this.post('/api/updates/install', { version: a.version });
     if (r) toast('Installing', r.text || 'The ground station opens again by itself.', 'ok', 0);

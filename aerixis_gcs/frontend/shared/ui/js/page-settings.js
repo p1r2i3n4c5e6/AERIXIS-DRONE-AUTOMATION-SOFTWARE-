@@ -198,7 +198,7 @@ export const page = {
       h('div', { class: 'set-row' }, h('span', {}, h('b', {}, 'Sign out when nothing happens for'), h('small', {}, 'Nobody is signed out while a drone is armed or on a mission.')), hours)),
       sec('Other devices', 'A tablet or second laptop on the same network can open this ground station in its browser.',
         sw('Let signed-in devices use this ground station', d.lan.remote ? 'Open now: the address is below. Each device needs an account.' : 'Closed. Only this computer reaches it.', d.lan.remote, el => change('/api/lan/remote', { on: el.checked }, el), { disabled: !admin || !d.accounts || !session.data?.local }),
-        d.lan.remote_open ? h('p', { class: 'addr' }, ...d.lan.addresses.map(a => h('code', {}, `http://${a.ip}:${d.lan.port}/`))) : null, d.lan.error ? h('p', { class: 'form-error' }, d.lan.error) : null),
+        d.lan.remote_open ? h('p', { class: 'addr' }, ...d.lan.addresses.map(a => h('code', {}, `http://${a.ip}:${d.lan.port}/`))) : null, d.lan.problem ? h('p', { class: 'form-error' }, d.lan.problem) : null),
       sec(windows ? 'Windows' : 'This computer', '',
         h('div', { class: 'set-row' }, h('span', {}, h('b', {}, h('span', { class: `dot ${wall === 'allowed' ? 'ok' : wall === 'missing' ? 'bad' : 'warn'}` }), ' Firewall'), h('small', {}, wall === 'missing' ? 'Windows blocks the drones\' data for this program.' : access.text)),
           wall !== 'allowed' && access.can_repair && session.data?.local ? h('button', { class: 'btn', onclick: repair('firewall') }, 'Allow it') : h('span', { class: 'faint' }, wall === 'allowed' ? 'fine' : '')),

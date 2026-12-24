@@ -88,7 +88,7 @@ export const page = {
   async loadApps() {
     this.lanAt = Date.now();
     try { this.lan = await api('/api/lan'); } catch (e) { fill(this.apps, [h('p', { class: 'muted' }, e.message)]); return; }
-    const l = this.lan, key = JSON.stringify([l.apps, l.apps_open, Math.round(l.apps_left_s / 60), l.addresses, l.error]); if (key === this.appsKey) return; this.appsKey = key;
+    const l = this.lan, key = JSON.stringify([l.apps, l.apps_open, Math.round(l.apps_left_s / 60), l.addresses, l.problem]); if (key === this.appsKey) return; this.appsKey = key;
     const here = session.data?.local !== false;
     const external = (address, text) => h('a', { class: 'btn ghost', href: address, target: '_blank', rel: 'noopener' }, text, h('span', { html: icon('external'), style: { display: 'contents' } }));
     this.apps.replaceChildren(...l.apps.map(a => h('div', { class: 'hd-app' }, h('span', { class: 'hd-app-ic', html: icon(a.id === 'ip-scanner' ? 'search' : 'controller') }),
@@ -99,7 +99,7 @@ export const page = {
         h('div', {}, h('b', {}, 'VLC media player'), h('small', {}, 'For this computer'), h('p', {}, 'The Raw feed and the camera window need it. Live detection works without it.')),
         h('div', { class: 'hd-app-do' }, external('https://www.videolan.org/vlc/', 'videolan.org'))) : null,
       l.apps_open ? h('div', { class: 'hd-offer' }, h('b', {}, 'On the MK15 open the browser and type this address:'), ...l.addresses.map(x => h('p', {}, h('code', {}, `http://${x.ip}:${l.port}`), h('small', {}, x.name))),
-        h('small', {}, `Then press Download, open the file and allow the installation. Open for ${Math.max(1, Math.round(l.apps_left_s / 60))} more minutes, only for this app.`)) : null, l.error ? h('p', { class: 'form-error' }, l.error) : null);
+        h('small', {}, `Then press Download, open the file and allow the installation. Open for ${Math.max(1, Math.round(l.apps_left_s / 60))} more minutes, only for this app.`)) : null, l.problem ? h('p', { class: 'form-error' }, l.problem) : null);
     for (const n of [...this.apps.childNodes]) if (n.nodeType === 3) n.remove();       // replaceChildren writes "null" for empty parts
   },
   async offer(on) { try { await api('/api/lan/apps', { on }); } catch (e) { toast('Not changed', e.message, 'warn', 9000); } this.appsKey = null; this.loadApps(); },

@@ -17,6 +17,7 @@ An HM30 on your router now shows under that router with everything behind it, an
 - Fixed: A drone that answers at two addresses is shown once in Live detection.
 - Fixed: The network search is gentle on the video. It asked 250 addresses in one burst, also over the radio of the HM30.
 - Fixed: The first drone card on Operations is no longer cut off beside the video.
+- Fixed: The Updates page stays complete without internet and says what is wrong. It was empty whenever the update list was out of reach.
 - New: Raw feed. All A8 cameras in one split screen, straight from the cameras and not through the drone computer.
 - New: The small video box on the Operations map switches between Live detection and Raw feed, and can be minimised into the left corner.
 - New: An HM30 on the router is reached without any setting. This computer gets the second address it needs by itself. Windows asks once.

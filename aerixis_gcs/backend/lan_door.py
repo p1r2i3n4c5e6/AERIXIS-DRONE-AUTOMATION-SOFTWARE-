@@ -104,7 +104,7 @@ class LanDoor:
 
     def snapshot(self):
         addresses = [dict(ip=str(ip), name=a['ssid'] or a['connection'] or a['name'], type=a['type']) for _, ip, a in osnet.local_networks()]
-        return dict(port=self.port, error=self.error, apps=app_list(self.folder), apps_open=self.apps_open, apps_left_s=max(0, round(self.apps_until - self.clock())),
+        return dict(port=self.port, problem=self.error, apps=app_list(self.folder), apps_open=self.apps_open, apps_left_s=max(0, round(self.apps_until - self.clock())),
                     remote=self.remote, remote_open=self.remote_open and self.server is not None, addresses=addresses)
 
     def _make_handler(door):

@@ -208,7 +208,7 @@ class Updater:
     @staticmethod
     def _why(exc):
         if isinstance(exc, urllib.error.HTTPError):
-            return 'No update has been published yet' if exc.code == 404 else f'The update server answered {exc.code}'
+            return 'No update list was found: nothing is published yet, or the GitHub repository is private' if exc.code == 404 else f'The update server answered {exc.code}'
         if 'CERTIFICATE' in str(getattr(exc, 'reason', '')).upper():
             return 'The update server could not be verified. Is the date of this computer right?'
         return 'No internet connection to the update server' if isinstance(exc, OSError) and not isinstance(exc, ValueError) else str(exc)
@@ -406,11 +406,13 @@ class Updater:
         self.running = False
 
     def snapshot(self):
+        """What the Updates page shows. "problem", not "error": the pages take an answer with "error" for a refused request, and the
+        whole page was empty whenever the list could not be reached (2026-12-25)."""
         with self.lock:
             offer = self.offered()
             size = ((offer or {}).get('files', {}).get(self.system) or {}).get('size')
             return dict(version=self.version, kind=self.kind, system=self.system, channel=self.settings['channel'], channels=CHANNELS, auto=self.settings['auto'],
-                        checked=self.settings['checked'], busy=self.busy, error=self.error, on=bool(self.key and self.feed_url),
+                        checked=self.settings['checked'], busy=self.busy, problem=self.error, on=bool(self.key and self.feed_url),
                         available=dict(offer, size=size, skipped=offer['version'] == self.settings['skipped']) if offer else None,
                         try_out=self.try_out(), progress=dict(done=self.done, size=self.size) if self.busy == 'downloading' else None,
                         ready=self.ready[0] if self.ready else None, flying=self.flying(),

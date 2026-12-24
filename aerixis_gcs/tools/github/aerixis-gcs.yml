@@ -94,10 +94,14 @@ jobs:
           aerixis-gcs --server > "$RUNNER_TEMP/gcs.log" 2>&1 &
           for _ in $(seq 1 40); do curl -fs -m 5 -o /dev/null http://127.0.0.1:8765/api/state && break; sleep 0.5; done
           python3 aerixis_gcs/tests/windows_check.py --running http://127.0.0.1:8765 14551 || { cat "$RUNNER_TEMP/gcs.log"; exit 1; }
-      - name: Raw feed with the video programs the package recommends
-        run: |
-          sudo apt-get install -yq --no-install-recommends -o Acquire::Retries=3 gstreamer1.0-tools gstreamer1.0-plugins-good gstreamer1.0-libav
-          python3 aerixis_gcs/tests/fake_camera.py http://127.0.0.1:8765 raw_feed.jpg || { cat "$RUNNER_TEMP/gcs.log"; exit 1; }
+      - name: The video programs the package recommends
+        id: video
+        continue-on-error: true  # 60 MB from Ubuntu's servers, which once took half an hour: then only the Raw feed is not tried
+        timeout-minutes: 6
+        run: sudo apt-get install -yq --no-install-recommends -o Acquire::Retries=3 gstreamer1.0-tools gstreamer1.0-plugins-good gstreamer1.0-libav
+      - name: Raw feed
+        if: steps.video.outcome == 'success'
+        run: python3 aerixis_gcs/tests/fake_camera.py http://127.0.0.1:8765 raw_feed.jpg || { cat "$RUNNER_TEMP/gcs.log"; exit 1; }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         if: always()
         with:

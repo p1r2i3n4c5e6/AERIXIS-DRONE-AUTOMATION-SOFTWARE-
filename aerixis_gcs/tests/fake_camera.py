@@ -155,7 +155,7 @@ def check_raw_feed(url, check, save=None):
     """check(what, ok, detail): one line per check."""
     with FakeCamera() as camera:
         began = time.monotonic()
-        times, picture, said = look(url, camera)
+        times, picture, said = look(url, camera, 45.0)
         if not check('the Raw feed shows a camera', times, said.get('why') or said.get('state') or 'not on the list'):
             return
         rate = (len(times) - 1) / max(0.01, times[-1] - times[0])

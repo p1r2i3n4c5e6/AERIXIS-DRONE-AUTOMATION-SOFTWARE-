@@ -13,6 +13,8 @@ import shutil
 import socket
 import subprocess
 import sys
+import tempfile
+import threading
 import time
 import urllib.request
 from pathlib import Path
@@ -163,6 +165,44 @@ def registry(name):
         return None
 
 
+def why_no_picture(folder):
+    """The Raw feed failed: its video program once more, by hand and with everything it says, for whoever reads this log."""
+    sys.path[:0] = [str(folder / 'gcs' / 'backend'), str(folder / 'gcs' / 'as2_link')]
+    import raw_video
+    from fake_camera import FakeCamera
+    with FakeCamera() as camera:
+        command, port = raw_video.program(camera.url, (1280, 720), 'H265/96')
+        said = Path(tempfile.gettempdir()) / 'video_program.txt'
+        extra = ['--file-logging', f'--logfile={said}', '--verbose=2'] if port else []
+        print('       its command:', command, flush=True)
+        began = time.monotonic()
+        proc = subprocess.Popen(command + extra, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        threading.Timer(25, proc.kill).start()
+        try:
+            stream = proc.stdout
+            while port and proc.poll() is None:
+                try:
+                    link = socket.create_connection(('127.0.0.1', port), 2)
+                except OSError:
+                    continue
+                print(f'       its port is open after {time.monotonic() - began:.1f} s', flush=True)
+                link.settimeout(20); link.sendall(b'GET / HTTP/1.0\r\n\r\n'); stream = link.makefile('rb')
+                break
+            start = stream.read(400)
+            print(f'       its first words after {time.monotonic() - began:.1f} s: {start[:300]!r}', flush=True)
+            for number, picture in enumerate(raw_video.pictures(stream)):
+                if number in (0, 25):
+                    print(f'       picture {number} after {time.monotonic() - began:.1f} s, {len(picture)} bytes', flush=True)
+                if number == 25:
+                    break
+        except OSError as exc:
+            print(f'       {exc!r} after {time.monotonic() - began:.1f} s', flush=True)
+        proc.kill()
+        print(f'       it ended with {proc.wait(10)}; the camera had {camera.opened} connection(s)', flush=True)
+        if said.is_file():
+            print('\n'.join('       | ' + x[:220] for x in said.read_text(encoding='utf-8', errors='replace').splitlines()[-90:]), flush=True)
+
+
 def check_second_address(folder):
     """The second address for an HM30 on the router. Tried on the adapter of the containers: this server needs its real one."""
     def addresses(name):
@@ -205,7 +245,10 @@ def check_installer(setup, results):
     time.sleep(6)
     picture(results, 'program')
     if (Path(os.environ['PROGRAMFILES']) / 'VideoLAN' / 'VLC' / 'vlc.exe').is_file():
+        before = len(failed)
         check_raw_feed(url, check, results / 'raw_feed.jpg')
+        if len(failed) > before:
+            why_no_picture(folder)
     else:
         print('       VLC is not installed here: the Raw feed was not tried', flush=True)
 

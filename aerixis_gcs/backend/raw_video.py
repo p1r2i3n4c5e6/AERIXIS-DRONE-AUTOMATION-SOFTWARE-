@@ -34,6 +34,7 @@ LIST, PICTURE = 0, 1
 STUCK_S = 2.5                 # no picture for this long: start again. When the link is crowded for a moment, the A8 stops sending on
                               # that connection for good; only a new one brings its video back (measured behind an HM30).
 START_S = 14.0                # the first picture may take longer: a radio link, and an H.265 stream starts with a whole picture
+VLC_START_S = 25.0            # VLC takes longer: on its first start it reads all its parts, and it holds the first pictures back
 KEEP_S = 4.0                  # after the last viewer: a page that is reloaded finds its video still running
 RETRY_S = 2.0                 # a camera that does not answer is asked again after this long
 AGAIN_S = 0.3                 # and one that just stopped, after this long
@@ -78,7 +79,9 @@ def program(url, size, codec='', env=os.environ, windows=osnet.WINDOWS):
             free.bind(('127.0.0.1', 0))
             port = free.getsockname()[1]
         quiet = ['--dummy-quiet'] if windows else []       # only Windows knows it: without it VLC opens a black text window
-        return [vlc, '-I', 'dummy', *quiet, '--no-one-instance', '--rtsp-tcp', '--network-caching=150', '--no-audio', url, '--sout',
+        # Pictures decoded by the graphics card cannot be turned into JPEG there, so the processor decodes them.
+        return [vlc, '-I', 'dummy', *quiet, '--no-one-instance', '--rtsp-tcp', '--network-caching=150', '--sout-mux-caching=100',
+                '--avcodec-hw=none', '--no-audio', url, '--sout',
                 f'#transcode{{vcodec=MJPG,vb=8000,width={width},height={height},acodec=none}}:standard{{access=http,mux=mpjpeg,dst=127.0.0.1:{port}/}}'], port
     return None, 0
 
@@ -115,7 +118,7 @@ class Pull:
         self.times = deque(maxlen=60)
         self.stops = deque(maxlen=20)     # when it stopped by itself
         self.viewers, self.left, self.started = set(), time.monotonic(), time.monotonic()
-        self.running, self.proc = True, None
+        self.running, self.proc, self.patience = True, None, START_S
         self.thread = threading.Thread(target=self._run, name='raw-video', daemon=True)
         self.thread.start()
 
@@ -123,14 +126,14 @@ class Pull:
         """Where the pictures come from: the program's output, or its port on this computer."""
         if not port:
             return proc.stdout
-        end = time.monotonic() + 10
+        end = time.monotonic() + self.patience
         while self.running and proc.poll() is None and time.monotonic() < end:
             try:
                 link = socket.create_connection(('127.0.0.1', port), timeout=2)
             except OSError:
                 time.sleep(0.2)
                 continue
-            link.settimeout(STUCK_S * 2)
+            link.settimeout(self.patience + 5)                 # stuck() decides when it takes too long
             link.sendall(b'GET / HTTP/1.0\r\n\r\n')
             return link.makefile('rb')
         return None
@@ -152,7 +155,7 @@ class Pull:
             if command is None:
                 self._lost('No video program on this computer. ' + ('Install VLC (videolan.org).' if osnet.WINDOWS else APT))
                 continue
-            self.started, before = time.monotonic(), self.number
+            self.started, before, self.patience = time.monotonic(), self.number, VLC_START_S if port else START_S
             with tempfile.TemporaryFile() as said:
                 try:
                     self.proc = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=said, start_new_session=not osnet.WINDOWS,
@@ -195,7 +198,7 @@ class Pull:
     def stuck(self, now):
         last = max(self.times[-1] if self.times else 0, self.started)
         fresh = bool(self.times) and self.times[-1] >= self.started
-        return self.proc is not None and now - last > (STUCK_S if fresh else START_S)
+        return self.proc is not None and now - last > (STUCK_S if fresh else self.patience)
 
     def _kill(self):
         proc = self.proc

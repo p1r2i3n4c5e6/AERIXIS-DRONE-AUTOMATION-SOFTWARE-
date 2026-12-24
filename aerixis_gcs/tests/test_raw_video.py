@@ -131,6 +131,34 @@ def test_a_camera_that_drops_out_keeps_its_place_and_a_false_one_goes(raw):
     page.close()
 
 
+# Like VLC: its port is open and answers at once, the first picture comes much later (a whole picture every two seconds, then it
+# holds the first ones back). On a real Windows it was cut off just before that, again and again (2026-12-25).
+SLOW_VLC = """import socket, sys, time
+door = socket.create_server(('127.0.0.1', int(sys.argv[1])))
+link, _ = door.accept(); link.recv(1000)
+link.sendall(b'HTTP/1.0 200 OK\\r\\nContent-type: application/octet-stream\\r\\n\\r\\n'); time.sleep(float(sys.argv[2]))
+while True:
+    link.sendall(b'\\r\\n--7b3\\r\\nContent-Type: image/jpeg\\r\\nContent-Length: 5\\r\\n\\r\\n1|vlc'); time.sleep(0.02)
+"""
+
+
+def test_a_video_program_with_a_slow_start_is_not_cut_off(raw, monkeypatch):
+    monkeypatch.setattr(raw_video, 'STUCK_S', 0.5)
+
+    def make(url, size, codec=''):
+        with socket.socket() as free:
+            free.bind(('127.0.0.1', 0))
+            port = free.getsockname()[1]
+        started.append(port)
+        return [sys.executable, '-c', SLOW_VLC, str(port), '2.5'], port
+    started = []
+    page = Page(raw([camera(1)], make=make))
+    states = []
+    page.until(lambda r: states.append(r[2][0]['state']) if r[0] == LIST else r[2] == b'1|vlc')
+    assert len(started) == 1 and 'lost' not in states, (started, states)
+    page.close()
+
+
 def test_a_program_that_stops_is_started_again(raw):
     video = raw([camera(1)], make=player(count=3))
     page = Page(video)

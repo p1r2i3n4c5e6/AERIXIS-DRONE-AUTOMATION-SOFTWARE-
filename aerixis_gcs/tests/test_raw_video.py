@@ -162,6 +162,16 @@ def test_a_video_program_with_a_slow_start_is_not_cut_off(raw, monkeypatch, wait
     page.close()
 
 
+def test_greyish_pictures_are_marked_for_the_page(raw):
+    """VLC's pictures use only a part of the brightness, and say so in a comment at their beginning."""
+    flat = lambda url, size, codec='': ([sys.executable, '-c', PLAY.replace("b'%d|' % n", "b'%d|' % n + b'\\xff\\xfe\\x00\\x0bCS=ITU601'"), url, '100000', '100'], 0)
+    for make, expected in ((flat, True), (player(), False)):
+        page = Page(raw([camera(1)], make=make))
+        page.until(lambda r: r[0] == PICTURE)
+        assert page.until(lambda r: r[0] == LIST and r[2][0]['state'] == 'live')[2][0]['flat'] is expected
+        page.close()
+
+
 def test_a_program_that_stops_is_started_again(raw):
     video = raw([camera(1)], make=player(count=3))
     page = Page(video)

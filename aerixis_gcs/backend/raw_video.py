@@ -118,6 +118,7 @@ class Pull:
         self.picture, self.number, self.state, self.why = None, 0, 'wait', ''
         self.times = deque(maxlen=60)
         self.stops = deque(maxlen=20)     # when it stopped by itself
+        self.flat = False                 # its pictures use only the brightness 16 to 235, as VLC makes them: the page spreads them again
         self.viewers, self.left, self.started = set(), time.monotonic(), time.monotonic()
         self.running, self.proc, self.patience = True, None, START_S
         self.thread = threading.Thread(target=self._run, name='raw-video', daemon=True)
@@ -181,7 +182,7 @@ class Pull:
                 self._lost('The video decoder is missing. ' + APT if 'missing' in text and 'plug' in text else 'The video stopped.')
 
     def _keep(self, data):
-        self.picture = data
+        self.picture, self.flat = data, b'CS=ITU601' in data[:800]
         self.number += 1
         self.state, self.why = 'live', ''
         self.times.append(time.monotonic())
@@ -313,7 +314,7 @@ class RawVideo:
                     pulls = [self._pull(c['url'], len(shown) > 2, viewer) for c in shown.values()]
                     if order != list(shown):
                         order, sent = list(shown), {}
-                    items = [dict({k: c[k] for k in ('id', 'name', 'radio', 'drone', 'address', 'url')}, state=p.state, why=p.why, rate=p.rate(), shaky=p.shaky())
+                    items = [dict({k: c[k] for k in ('id', 'name', 'radio', 'drone', 'address', 'url')}, state=p.state, why=p.why, rate=p.rate(), shaky=p.shaky(), flat=p.flat)
                              for c, p in zip(shown.values(), pulls) if p is not None]
                     send(LIST, 0, json.dumps(dict(cameras=items)).encode())
                 fresh = [(i, p, p.number) for i, p in enumerate(pulls) if p is not None and p.number != sent.get(i, 0) and p.picture]

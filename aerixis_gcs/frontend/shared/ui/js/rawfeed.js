@@ -21,6 +21,9 @@ export function splitGrid(grid, n) {
  *  computer let its Wi-Fi card search for networks every few seconds. */
 export const SHAKY = 'The Wi-Fi interrupts the video. Close the Wi-Fi settings window of this computer, or connect it to the router by cable.';
 
+/** Pictures made by VLC (Windows) use only the brightness 16 to 235, and black looked grey: this spreads them over 0 to 255. */
+const SPREAD = 'contrast(1.164)';
+
 /** JPEG bytes -> something a canvas can draw. */
 async function decode(data) {
   const blob = new Blob([data], { type: 'image/jpeg' });
@@ -54,7 +57,7 @@ function makeTile(camera, { enlarge, player }) {
     tile.classList.toggle('bad', c.state === 'lost'); tile.classList.toggle('dark', c.state !== 'live');
     state.textContent = c.state === 'live' ? `Live, ${c.rate} pictures/s` : STATE[c.state] || '';
     note.textContent = c.state === 'lost' ? c.why : c.state === 'wait' && !tile.drawn ? 'Waiting for the first picture…' : '';
-    tile.title = c.shaky ? SHAKY : '';
+    tile.title = c.shaky ? SHAKY : ''; canvas.style.filter = c.flat ? SPREAD : '';
     big.hidden = alone; big.title = only ? 'Back to all cameras' : 'Show this camera alone'; big.setAttribute('aria-label', big.title);
   };
   return tile;

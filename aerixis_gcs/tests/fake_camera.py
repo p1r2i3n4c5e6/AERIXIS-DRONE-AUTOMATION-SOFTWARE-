@@ -152,12 +152,12 @@ def look(url, camera, seconds=30.0, enough=60):
 
 
 def check_raw_feed(url, check, save=None):
-    """check(what, ok, detail): one line per check."""
+    """check(what, ok, detail): one line per check. Returns what the ground station said about this camera."""
     with FakeCamera() as camera:
         began = time.monotonic()
         times, picture, said = look(url, camera, 45.0)
         if not check('the Raw feed shows a camera', times, said.get('why') or said.get('state') or 'not on the list'):
-            return
+            return said
         rate = (len(times) - 1) / max(0.01, times[-1] - times[0])
         check('its pictures are whole and have the right size', jpeg_size(picture) in ((1280, 720), (960, 540)) and b'\xff\xd9' in picture[-4:],
               f'{jpeg_size(picture)}, {len(picture)} bytes')
@@ -168,6 +168,7 @@ def check_raw_feed(url, check, save=None):
         while camera.viewers and time.monotonic() < end:
             time.sleep(0.2)
         check('the video program ends when nobody watches', not camera.viewers, f'{camera.opened} connection(s) in all')
+    return said
 
 
 if __name__ == '__main__':

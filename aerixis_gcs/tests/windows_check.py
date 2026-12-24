@@ -226,13 +226,13 @@ def free_port():
 
 
 def corner_colour(path):
-    """What the corner of a picture looks like to Windows, as (red, green, blue)."""
+    """What the corner of a picture looks like to Windows, as (red, green, blue), or ()."""
     script = ("Add-Type -AssemblyName System.Drawing; $c = (New-Object System.Drawing.Bitmap '%s').GetPixel(10, 10); "
               "Write-Output ('{0} {1} {2}' -f $c.R, $c.G, $c.B)" % str(path.resolve()).replace("'", "''"))
     try:
         return tuple(int(x) for x in run(['powershell', '-NoProfile', '-NonInteractive', '-Command', script], 60)[1].split()[:3])
-    except (OSError, ValueError, subprocess.SubprocessError) as exc:
-        return exc
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return ()
 
 
 def check_second_address(folder):
@@ -277,13 +277,15 @@ def check_installer(setup, results):
     time.sleep(6)
     picture(results, 'program')
     if (Path(os.environ['PROGRAMFILES']) / 'VideoLAN' / 'VLC' / 'vlc.exe').is_file():
-        before = len(failed)
-        check_raw_feed(url, check, results / 'raw_feed.jpg')
+        before, shot = len(failed), results / 'raw_feed.jpg'
+        said = check_raw_feed(url, check, shot)
         if len(failed) > before:
             why_no_picture(folder)
         else:
-            shot = results / 'raw_feed.jpg'
-            print(f"       its corner is {corner_colour(shot)}, dark blue is (9, 33, 67){', marked as limited range' if b'CS=ITU601' in shot.read_bytes()[:800] else ''}", flush=True)
+            colour = corner_colour(shot)
+            if said.get('flat'):                       # what the page does with it: SPREAD in rawfeed.js
+                colour = tuple(round((c - 127.5) * 1.164 + 127.5) for c in colour)
+            check('its colours are right', len(colour) == 3 and all(abs(c - right) < 8 for c, right in zip(colour, (9, 33, 67))), f"{colour}, flat: {said.get('flat')}")
     else:
         print('       VLC is not installed here: the Raw feed was not tried', flush=True)
 

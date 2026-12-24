@@ -135,7 +135,7 @@ $PRIVATE"; fi
     ask "Commit this and push it to $REPO, where everybody can read it?"
     if [ "$DRY" = 1 ]; then echo "would run: git commit and git push origin main"; exit 0; fi
     git diff --cached --quiet || git commit -q -m "$MESSAGE"
-    git push origin main
+    git -c 'credential.https://github.com.helper=' -c 'credential.https://github.com.helper=!gh auth git-credential' push origin main     # signs in like gh
     echo "Pushed. GitHub builds and tests it now (about ten minutes): https://github.com/$REPO/actions" ;;
 
   stable)

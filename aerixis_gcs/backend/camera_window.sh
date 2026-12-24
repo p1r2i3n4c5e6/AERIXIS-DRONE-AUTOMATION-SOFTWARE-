@@ -22,6 +22,8 @@ while true; do
   gst-launch-1.0 rtspsrc location="$URL" "${MODE[@]}" ! decodebin \
     ! videoconvert ! autovideosink sync=false >"$LOG" 2>&1
   grep -qiE "window was closed|interrupt" "$LOG" && exit 0
+  # Started by a ground station that is gone now (also after a crash): do not keep trying for nobody.
+  [ -z "$AERIXIS_GCS_PID" ] || kill -0 "$AERIXIS_GCS_PID" 2>/dev/null || exit 0
   echo "$(date +%T) stream stopped ($(grep -m1 -iE 'error|could not' "$LOG" | cut -c1-110)); retrying in 2 s"
   sleep 2
 done

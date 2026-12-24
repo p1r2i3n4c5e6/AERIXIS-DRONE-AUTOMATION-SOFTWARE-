@@ -186,6 +186,18 @@ $n=@(Get-NetNeighbor -AddressFamily IPv4|?{$_.LinkLayerAddress}|%{@{i=$_.Interfa
 """
 
 
+def _really_there(adapters):
+    """Two cases in which a "virtual" adapter is this computer's real network (first one: GitHub's Windows, 2026-12-24)."""
+    cards = {a['mac']: a for a in adapters if a['mac'] and not a['virtual']}
+    for a in adapters:
+        card = cards.get(a['mac'])
+        if a['virtual'] and a['addresses'] and card and not card['addresses']:      # a Hyper-V switch took the network card over: the
+            a.update(virtual=False, type=card['type'], name=card['name'])           # address moved to its adapter, with the card's own MAC
+    if not any(a['addresses'] and not a['virtual'] for a in adapters):              # this computer is itself a virtual one
+        for a in adapters:
+            a['virtual'] = a['virtual'] and not (a['addresses'] and a['gateway'])
+
+
 def parse_windows(text):
     """(adapters, routes, neighbours) from WINDOWS_SCRIPT's JSON."""
     try:
@@ -224,6 +236,7 @@ def parse_windows(text):
             speed_mbps=round(speed / 1e6) if 0 < speed < 1e12 else None,
             virtual=bool(a.get('v')) or bool(VIRTUAL_WINDOWS.search(f'{name} {about}')),
             category=str(profile.get('k') or '').lower(), dhcp=origin.get(index, '').lower() == 'dhcp'))
+    _really_there(adapters)
     neighbours = {}
     for n in rows('neighbours'):
         mac = clean_mac(n.get('m'))

@@ -5,6 +5,16 @@ Start a line with New, Better, Fixed or Security. The first sentence is the titl
 Write "Tested:" (what was really tried) and, if everybody should update soon, "Important: yes".
 Test versions show the part "Next" or the part of the version they lead to, plus the messages of the new commits.
 
+## 1.5.2 (2026-12-24) Fixes from the first trial on a real Windows
+
+The installer, the first start, an update and the removal were tried on a real Windows computer.
+
+- Fixed: The network scanner finds the network on virtual computers, and when Windows shares its network card with Hyper-V. It showed no network there.
+- Fixed: The camera window closes together with the ground station. It went on asking the camera for video, which loaded the radio link.
+- Fixed: No messages about a simulation link at the very first start.
+
+Tested: on Linux and on a real Windows (Windows Server 2025), with a simulated drone. Not yet with a real MK15 on Windows.
+
 ## 1.5.1 (2026-12-24) New design, Networks page and updates
 
 A new design, every MK15 and HM30 found by itself, and a Windows version that can receive drone data.

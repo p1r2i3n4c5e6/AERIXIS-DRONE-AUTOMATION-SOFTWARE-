@@ -65,7 +65,7 @@ class FieldCamera:
             self.log_path.parent.mkdir(parents=True, exist_ok=True)
             with open(self.log_path, 'ab') as log:
                 self.proc = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
-                                             start_new_session=True, env=dict(self.env))
+                                             start_new_session=True, env=dict(self.env, AERIXIS_GCS_PID=str(os.getpid())))
             self.url = url
             return 'opened'
 

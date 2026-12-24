@@ -6,6 +6,7 @@ control are the other modules of this folder.
 """
 import argparse
 import os
+import signal
 import sys
 from pathlib import Path
 
@@ -738,9 +739,17 @@ def main():
         sys.exit(f'Port {args.web_port} is used by another program (is another ground station running?): {exc}')
     office.start(handler)
     print(f'AERIXIS Mission Control {VERSION} · GCS server running at http://{args.web_host}:{args.web_port}', flush=True)
+
+    def stop(signum, frame):                 # "kill", the launcher, logging out: the same tidy end as Ctrl+C
+        raise KeyboardInterrupt
+    signal.signal(signal.SIGTERM, stop)
     try:
         server.serve_forever()
+    except KeyboardInterrupt:
+        pass
     finally:
+        signal.signal(signal.SIGTERM, signal.SIG_IGN); signal.signal(signal.SIGINT, signal.SIG_IGN)      # asked twice: still tidy
+        field_camera.close()                 # it tried again every 2 s for ever, a second viewer on the radio link (2026-12-24)
         office.close()
         planner_ai.stop()
         fleet.close()

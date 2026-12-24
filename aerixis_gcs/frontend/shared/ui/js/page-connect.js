@@ -96,7 +96,7 @@ export const page = {
     features.on(() => {
       const simBtn = this.modeSeg.querySelector('[data-mode="sim"]');
       simBtn.style.display = this.modeSeg.style.display = features.simulation ? '' : 'none';
-      if (!features.simulation && store.mode === 'sim') this.setMode('real');
+      if (!features.simulation && store.mode === 'sim') this.setMode('real', false, true);      // no simulator here: nothing to tell
       // Settings -> Hardware: only a radio, or only network links: no choice to make.
       if (features.has('serial') !== features.has('network')) this.setFieldLink(features.has('network') ? 'udp' : 'serial', true); else this.showFieldLink();
     });
@@ -303,12 +303,14 @@ export const page = {
       h('option', { value: p.device }, `${p.device}${p.description && p.description !== 'n/a' ? ' — ' + p.description : ''}`)));
     if (keep) this.port.value = keep;
   },
-  setMode(mode, silent) {
+  /** silent: the page follows the server. quiet: tells the server, without messages (the program decided, not the user). */
+  setMode(mode, silent, quiet) {
     store.mode = mode; prefs.set('mode', mode);
     // Simulation and Field have separate aircraft lists AND links on the GCS server. Only a click
     // changes the server's mode; a page that loads adopts the server's mode (see update()), so an old
     // tab can never close the field radio link.
     if (!silent) api('/api/fleet/use', { mode }).then(r => {
+      if (quiet) return;
       if (r.changed) toast(mode === 'sim' ? 'Simulation aircraft' : 'Field aircraft', `Using the ${mode === 'sim' ? 'simulation' : 'field'} aircraft list.`);
       if (r.link_closed) toast('Link closed', `${mode === 'sim' ? 'Simulation' : 'Field'} mode closed the ${r.link_closed}.`, 'warn', 8000);
     }).catch(e => toast('Mode not switched on the GCS', e.message, 'warn', 9000));
@@ -325,7 +327,7 @@ export const page = {
       if (!c.px4 && state !== 'starting' && state !== 'stopping') { if (await this.startSim(true)) this.overlay.open(true); }
       else this.overlay.open();
     }); }
-    if (!silent) toast(sim ? 'Simulation mode' : 'Field mode', sim ? 'Simulated drones on this laptop.' : this.fieldLink === 'udp' ? 'Link over Ethernet (UDP).' : 'Link over the serial telemetry radio.');
+    if (!silent && !quiet) toast(sim ? 'Simulation mode' : 'Field mode', sim ? 'Simulated drones on this laptop.' : this.fieldLink === 'udp' ? 'Link over Ethernet (UDP).' : 'Link over the serial telemetry radio.');
   },
   /** Search every network of this laptop for drones (their onboard panels); HM30 cable first. */
   async findDrones(manual) {

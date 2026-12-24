@@ -61,6 +61,27 @@ def test_windows_adapters_on_a_german_windows():
     assert neigh == {'192.168.1.33': dict(mac='00:0a:f5:00:00:30', device='WLAN', state='stale')} and routes == []
 
 
+def windows(adapters, addresses, routes):
+    keys = 'i n d s m v'.split()
+    return osnet.parse_windows(json.dumps(dict(adapters=[dict(zip(keys, a), p='802.3', b=1e9) for a in adapters], addresses=[dict(i=i, a=a, l=l, o='Dhcp') for i, a, l in addresses],
+                                               routes=[dict(i=i, d='0.0.0.0/0', g=g, m=0) for i, g in routes], profiles=[], neighbours=[])))[0]
+
+
+def test_the_network_of_a_virtual_computer_counts():
+    """GitHub's Windows, 2026-12-24: its only card is called "Microsoft Hyper-V Network Adapter", and the scanner showed no network."""
+    card = (5, 'Ethernet', 'Microsoft Hyper-V Network Adapter', 'Up', '00-22-48-01-02-03', False)
+    found = windows([card], [(5, '10.1.0.105', 20)], [(5, '10.1.0.1')])
+    assert [a['device'] for a in found if not a['virtual']] == ['Ethernet']
+
+
+def test_a_network_card_that_hyper_v_shares_is_still_found():
+    """The switch takes the card over: the address moves to "vEthernet", with the MAC of the card. Other virtual ones stay hidden."""
+    found = windows([(3, 'Ethernet', 'Realtek PCIe GbE Family Controller', 'Up', '00-E0-4C-00-00-01', False), (9, 'vEthernet (LAN)', 'Hyper-V Virtual Ethernet Adapter', 'Up', '00-E0-4C-00-00-01', True),
+                     (11, 'vEthernet (Default Switch)', 'Hyper-V Virtual Ethernet Adapter #2', 'Up', '00-15-5D-00-00-02', True), (12, 'Office VPN', 'TAP-Windows Adapter V9', 'Up', '00-FF-00-00-00-03', True)],
+                    [(9, '192.168.1.50', 24), (11, '172.20.0.1', 20), (12, '10.8.0.6', 24)], [(9, '192.168.1.1'), (12, '10.8.0.1')])
+    assert [(a['device'], a['name']) for a in found if not a['virtual'] and a['addresses']] == [('vEthernet (LAN)', 'Realtek PCIe GbE Family Controller')]
+
+
 def test_windows_with_one_adapter_or_nothing():
     one = json.dumps(dict(adapters=dict(i=3, n='Wi-Fi', d='Qualcomm', s='Up', m='', v=False, p='Native 802.11', b=1e8),
                           addresses=dict(i=3, a='192.168.43.20', l=24, o='Dhcp'), routes=None, profiles=None, neighbours=None))

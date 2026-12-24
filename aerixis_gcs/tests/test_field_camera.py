@@ -1,6 +1,8 @@
 """Field camera window controller (2026-11-19): the GUI's "Camera window" button starts backend/camera_window.sh
 on this laptop. One window at a time, a plain rtsp:// address only, no display = refused, close really stops it."""
 import os
+import signal
+import subprocess
 import sys
 import tempfile
 import time
@@ -36,6 +38,20 @@ class FieldCameraTests(unittest.TestCase):
         with self.assertRaises(ProcessLookupError):
             os.kill(pid, 0)
         self.assertEqual(self.cam.close(), 'not open')
+
+    def test_the_real_script_gives_up_when_the_ground_station_is_gone(self):
+        """2026-12-24: it went on asking the camera every 2 s after the ground station was closed, for hours."""
+        tools = Path(self.tmp.name) / 'bin'; tools.mkdir()
+        (tools / 'gst-launch-1.0').write_text('#!/bin/sh\necho error; exit 1\n'); (tools / 'gst-launch-1.0').chmod(0o755)
+        (tools / 'sleep').write_text('#!/bin/sh\nexec /bin/sleep 0.05\n'); (tools / 'sleep').chmod(0o755)
+        gone = subprocess.Popen(['true']); gone.wait()
+        for pid, ends in ((os.getpid(), False), (gone.pid, True)):
+            p = subprocess.Popen(['bash', str(SCRIPT), 'rtsp://127.0.0.1:1/x'], stdout=subprocess.DEVNULL, start_new_session=True,
+                                 env={'PATH': f'{tools}:{os.environ["PATH"]}', 'DISPLAY': ':0', 'AERIXIS_GCS_PID': str(pid)})
+            try:
+                p.wait(timeout=1.0); self.assertTrue(ends, 'it must keep trying while the ground station runs')
+            except subprocess.TimeoutExpired:
+                self.assertFalse(ends, 'still trying for nobody'); os.killpg(p.pid, signal.SIGKILL); p.wait()
 
     def test_other_address_replaces_the_window(self):
         self.cam.open()

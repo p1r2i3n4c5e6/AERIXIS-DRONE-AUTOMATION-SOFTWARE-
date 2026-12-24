@@ -5,6 +5,25 @@ Start a line with New, Better, Fixed or Security. The first sentence is the titl
 Write "Tested:" (what was really tried) and, if everybody should update soon, "Important: yes".
 Test versions show the part "Next" or the part of the version they lead to, plus the messages of the new commits.
 
+## 1.5.3 (2026-12-24) Bug fix: name of network and camera
+
+An HM30 on your router now shows under that router with everything behind it, and all A8 cameras play side by side.
+
+- Fixed: An HM30 on a LAN port of the router is listed under that router, beside the MK15s. It was shown as a separate network.
+- Fixed: Every part has its name and address. Click an MK15 or HM30 to see its air unit, drone computer, flight controller and camera.
+- Fixed: The camera behind an MK15 shows its own address. It showed none.
+- Fixed: The flight controller is no longer taken for a camera.
+- Fixed: A drone that answers at two addresses is shown once in Live detection.
+- Fixed: The network search is gentle on the video. It asked 250 addresses in one burst, also over the radio of the HM30.
+- Fixed: The first drone card on Operations is no longer cut off beside the video.
+- New: Raw feed. All A8 cameras in one split screen, straight from the cameras and not through the drone computer.
+- New: The small video box on the Operations map switches between Live detection and Raw feed, and can be minimised into the left corner.
+- New: An HM30 on the router is reached without any setting. This computer gets the second address it needs by itself. Windows asks once.
+- Better: A camera that stops is connected again within a few seconds. The page says so when Wi-Fi keeps interrupting it.
+- Better: Every MK15 keeps its number: MK15 1, MK15 2 and so on.
+
+Tested: on Linux with a real HM30, a real MK15 and two A8 mini cameras on one router. On Windows only with a simulated drone and a simulated camera.
+
 ## 1.5.2 (2026-12-24) Fixes from the first trial on a real Windows
 
 The installer, the first start, an update and the removal were tried on a real Windows computer.

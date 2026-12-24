@@ -31,6 +31,7 @@ VIRTUAL_WINDOWS = re.compile(r'hyper-v|vmware|virtualbox|loopback|npcap|tap-wind
 HOTSPOT_NETS = (ipaddress.ip_network('192.168.137.0/24'),   # Windows "Mobile hotspot"
                 ipaddress.ip_network('10.42.0.0/16'))       # NetworkManager "Shared to other computers"
 CACHE_S = 4.0 if not WINDOWS else 12.0                      # PowerShell needs a second or two: ask it seldom
+SIYI_NET = ipaddress.ip_network('192.168.144.0/24')         # every SIYI radio, and the drone behind it
 
 _lock = threading.Lock()
 _cache = {'at': -1e9, 'value': None, 'key': None}
@@ -349,6 +350,72 @@ def local_networks(wide=False):
     return out
 
 
+def path_rank(ip):
+    """How good the way to this address is, lowest first: the HM30 cable, then Ethernet, then Wi-Fi. A drone address (192.168.144.x)
+    behind a router comes last: every MK15 on that router's Wi-Fi answers for its own 192.168.144.20 as well."""
+    address = ipaddress.ip_address(str(ip))
+    for net, _, adapter in local_networks():
+        if address in net:
+            if net.overlaps(SIYI_NET):
+                return 3 if adapter['gateway'] else 0
+            return 1 if adapter['type'] == 'ethernet' else 2
+    return 4
+
+
+# -------------------------------------------------------------------------- a second address on an adapter
+def holds(ip):
+    """Does this computer have this address right now? Asks the system for a socket on it, starts no program."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+        try:
+            probe.bind((str(ip), 0))
+            return True
+        except OSError:
+            return False
+
+
+def who_has(device, ips, wait_s=0.6):
+    """{ip: mac} of those addresses that something on this adapter's cable or Wi-Fi owns, although this computer has no address in
+    their network. Changes nothing and needs no rights. Linux only, {} elsewhere.
+
+    An empty datagram that is forbidden to use a router makes the system ask "who has this address?" (ARP) on the adapter itself."""
+    if WINDOWS or not hasattr(socket, 'SO_BINDTODEVICE'):
+        return {}
+    ips = list(dict.fromkeys(str(ip) for ip in ips))
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_DONTROUTE, 1)
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, device.encode() + b'\0')
+            for ip in ips:
+                try:
+                    sock.sendto(b'', (ip, 9))
+                except OSError:
+                    pass
+    except OSError:
+        return {}
+    end = time.monotonic() + wait_s
+    while True:
+        time.sleep(0.15)
+        _, _, table = parse_linux('[]', '[]', run(['ip', '-j', '-4', 'neigh', 'show', 'dev', device]))
+        found = {ip: table[ip]['mac'] for ip in ips if ip in table}
+        if len(found) == len(ips) or time.monotonic() > end:
+            return found
+
+
+def second_address(device, address, on=True):
+    """Gives an adapter one more address ('192.168.144.30/24') or takes it away; its first address, router and internet stay. It
+    lasts until the adapter reconnects. '' = done, else why not. Never asks for a password: system_access.py does that."""
+    if WINDOWS:
+        return 'Windows asks an administrator for that'
+    try:
+        done = subprocess.run(['nmcli', 'device', 'modify', device, ('+' if on else '-') + 'ipv4.addresses', address], capture_output=True,
+                              text=True, timeout=15, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return f'NetworkManager did not answer ({type(exc).__name__})'
+    with _lock:
+        _cache['at'] = -1e9                                  # the next question must see it
+    return '' if done.returncode == 0 else ((done.stderr or done.stdout).strip().splitlines() or ['NetworkManager refused it'])[0][:200]
+
+
 # ------------------------------------------------------------------------------------------------- ping
 def _checksum(data):
     data += b'\x00' * (len(data) % 2)
@@ -357,7 +424,7 @@ def _checksum(data):
     return ~(total + (total >> 16)) & 0xffff
 
 
-def _ping_socket(ips, timeout_s):
+def _ping_socket(ips, timeout_s, per_second=None):
     """Pings many addresses through one unprivileged ICMP socket (Linux, macOS). None = not allowed here."""
     try:
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_ICMP)
@@ -378,7 +445,7 @@ def _ping_socket(ips, timeout_s):
                     packet = packet[20:]                     # macOS hands over the IP header too
                 if packet[:1] == b'\x00' and sender[0] in sent:
                     out.setdefault(sender[0], round((time.monotonic() - sent[sender[0]]) * 1000, 1))
-        for repeat in range(2):                              # a sleeping Wi-Fi device often misses the first one
+        for repeat in range(1 if per_second else 2):         # a sleeping Wi-Fi device often misses the first one
             for n, ip in enumerate(ips):
                 if ip in out:
                     continue
@@ -390,7 +457,10 @@ def _ping_socket(ips, timeout_s):
                     sent[ip] = time.monotonic()
                 except OSError:
                     pass
-                if n % 32 == 31:
+                if per_second and n % 8 == 7:
+                    time.sleep(8 / per_second)
+                    collect(0)
+                elif n % 32 == 31:
                     collect(0.01)
             end = time.monotonic() + timeout_s / 2
             while time.monotonic() < end and len(out) < len(ips):
@@ -443,13 +513,14 @@ def _ping_command(ip, timeout_s):
     return float(ms.group(1)) if ms else round((time.monotonic() - started) * 1000, 1)
 
 
-def ping_many(ips, timeout_s=1.0):
-    """{ip: milliseconds} of the addresses that answered."""
+def ping_many(ips, timeout_s=1.0, per_second=None):
+    """{ip: milliseconds} of the addresses that answered. per_second: so many questions each second and not all in one burst, for
+    a search in the background (behind an HM30 every question for an unknown address goes over the radio, next to the video)."""
     ips = list(dict.fromkeys(str(ip) for ip in ips))
     if not ips:
         return {}
     if not WINDOWS:
-        found = _ping_socket(ips, timeout_s)
+        found = _ping_socket(ips, timeout_s, per_second)
         if found is not None:
             return found
 
@@ -460,7 +531,7 @@ def ping_many(ips, timeout_s=1.0):
         except (OSError, AttributeError, ValueError):
             pass
         return _ping_command(ip, timeout_s)
-    with ThreadPoolExecutor(max_workers=min(96, len(ips))) as pool:
+    with ThreadPoolExecutor(max_workers=min(per_second or 96, 96, len(ips))) as pool:
         return {ip: ms for ip, ms in zip(ips, pool.map(one, ips)) if ms is not None}
 
 

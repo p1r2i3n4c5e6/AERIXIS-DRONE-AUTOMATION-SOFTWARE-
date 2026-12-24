@@ -17,6 +17,8 @@ import time
 import urllib.request
 from pathlib import Path
 
+from fake_camera import check_raw_feed
+
 NAME = 'AERIXIS Mission Control'
 failed = []
 
@@ -161,6 +163,22 @@ def registry(name):
         return None
 
 
+def check_second_address(folder):
+    """The second address for an HM30 on the router. Tried on the adapter of the containers: this server needs its real one."""
+    def addresses(name):
+        return run(['powershell', '-NoProfile', '-NonInteractive', '-Command', f'(Get-NetIPAddress -AddressFamily IPv4 -InterfaceAlias "{name}").IPAddress'], 60)[1].split()
+    name = next((n for n in ('vEthernet (nat)', 'vEthernet (Default Switch)') if addresses(n) and '.' in addresses(n)[0]), None)
+    if name is None:
+        print('       no spare network adapter here: the second address was not tried', flush=True)
+        return
+    before = addresses(name)
+    code, text = run([str(folder / 'python' / 'python.exe'), str(folder / 'installer' / 'windows_setup.py'), 'address', name, '192.168.144.30'])
+    after = until(lambda: (lambda a: a if '192.168.144.30' in a else None)(addresses(name)), 15, 1.0) or addresses(name)
+    check('an adapter gets the second address and keeps its first', code == 0 and set(before) < set(after) and '192.168.144.30' in after, f'exit code {code} {text.strip()[:200]}, {before} -> {after}')
+    netsh_ip = run(f'netsh interface ipv4 delete address name="{name}" address=192.168.144.30')
+    check('and loses it again', until(lambda: '192.168.144.30' not in addresses(name), 15, 1.0), netsh_ip[1].strip()[:200])
+
+
 def check_installer(setup, results):
     url, version = 'http://127.0.0.1:8765', re.search(r'Setup-(.+)\.exe$', setup.name).group(1)
     folder, settings = Path(os.environ['PROGRAMFILES']) / NAME, Path(os.environ['APPDATA']) / 'AERIXIS'
@@ -186,6 +204,12 @@ def check_installer(setup, results):
     check('it can install updates', ask(url, '/api/updates').get('kind') == 'windows')
     time.sleep(6)
     picture(results, 'program')
+    if (Path(os.environ['PROGRAMFILES']) / 'VideoLAN' / 'VLC' / 'vlc.exe').is_file():
+        check_raw_feed(url, check, results / 'raw_feed.jpg')
+    else:
+        print('       VLC is not installed here: the Raw feed was not tried', flush=True)
+
+    check_second_address(folder)
 
     # An update, as from the Updates page: over the running program, with every setting kept.
     (settings / 'components.json').write_text('{"components": {"copilot": true}}')

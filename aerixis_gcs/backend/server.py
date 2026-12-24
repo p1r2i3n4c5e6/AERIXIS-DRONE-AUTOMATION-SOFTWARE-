@@ -227,6 +227,11 @@ def make_handler(bridge, fleet=None, missions=None, trees=None, office=None):
             if self.path == '/api/mesh_relay':
                 self._json(mesh_relay.status())
                 return
+            if self.path.startswith('/api/raw/stream'):
+                # Raw feed: every drone camera in one stream, straight from the cameras (raw_video.py).
+                from urllib.parse import urlparse, parse_qs
+                office.raw.serve(self, (parse_qs(urlparse(self.path).query).get('camera') or [''])[0])
+                return
             if self.path == '/api/state':
                 state = bridge.state_snapshot()
                 state['camera_window'] = field_camera.status()
@@ -264,7 +269,7 @@ def make_handler(bridge, fleet=None, missions=None, trees=None, office=None):
                 from urllib.parse import urlparse, parse_qs
                 query = parse_qs(urlparse(self.path).query)
                 hints = [h for h in (query.get('hint') or [''])[0].split(',') if h]
-                self._json({'panels': onboard_discovery.discover(fresh='fresh' in query, hints=hints)})
+                self._json({'panels': onboard_discovery.one_each(onboard_discovery.discover(fresh='fresh' in query, hints=hints))})
                 return
             if self.path == '/api/features':
                 # Optional parts (2026-11-12): installed / switched on (components.py).

@@ -3,7 +3,7 @@
 import { h, icon, card, badge, hint, api, store, prefs, toast, fill, refreshPorts, linkUp, isFresh, rescueOf, linksOf, fmtAge, confirmDialog, lqClass, kbps } from './core.js';
 import { features } from './features.js';
 import { archPanel } from './links.js';
-import { cameraButton, cameraUrl, CAMERA_URL } from './camerawin.js';
+import { cameraButton, rawButton, cameraUrl, CAMERA_URL } from './camerawin.js';
 import { sim, refreshSim, watchSim } from './simarena.js';
 import { createSimOverlay } from './simoverlay.js';
 import { linksCard } from './dronelinks.js';
@@ -36,8 +36,8 @@ export const page = {
       h('label', { class: 'field' }, 'Drone port', this.ethPort, h('small', {}, 'onboard gateway: 14550')),
       h('label', { class: 'field' }, 'GCS listen port', this.ethListen, h('small', {}, 'the Pi sends here: 14551')),
       h('label', { class: 'field', 'data-needs': 'camera' }, 'Camera video (RTSP)', this.camUrl = h('input', { value: cameraUrl(), placeholder: CAMERA_URL,
-        onchange: () => prefs.set('cameraUrl', this.camUrl.value.trim() || CAMERA_URL) }), h('small', {}, 'for Camera window (A8: 192.168.144.25)')));
-    this.camBtn = cameraButton('btn'); this.camBtn.dataset.needs = 'camera';
+        onchange: () => prefs.set('cameraUrl', this.camUrl.value.trim() || CAMERA_URL) }), h('small', {}, 'only for a camera with another address; the Raw feed finds every A8 by itself')));
+    this.camBtn = cameraButton('btn'); this.camBtn.dataset.needs = 'camera'; this.rawBtn = rawButton('btn');
     // Find drone (2026-11-20): search the HM30 cable and Wi-Fi for drones, connect with one click - no IP to type.
     this.findBtn = h('button', { class: 'btn sm', onclick: () => this.findDrones(true) }, h('span', { html: icon('drone') }), 'Find drone');
     this.findList = h('div');
@@ -65,7 +65,7 @@ export const page = {
     this.udpBox = h('details', { class: 'link-details' }, h('summary', { class: 'kicker' }, 'Link settings (UDP)'), this.udpFields);
     this.linkCard = card({ title: '1 · Telemetry link', sub: 'GCS ↔ onboard gateway', ic: 'radio', accent: 'violet',
       right: h('button', { class: 'btn sm ghost', title: 'Rescan serial ports', onclick: async () => { await refreshPorts(); this.fillPorts(); }, html: icon('refresh') }) },
-      this.modeSeg, this.simHost, this.linkSeg, this.serialFields, this.ethFields, this.findBox, this.udpBox, h('div', { class: 'row' }, this.connectBtn, this.disconnectBtn, this.camBtn),
+      this.modeSeg, this.simHost, this.linkSeg, this.serialFields, this.ethFields, this.findBox, this.udpBox, h('div', { class: 'row' }, this.connectBtn, this.disconnectBtn, this.camBtn, this.rawBtn),
       h('div', { class: 'sep', style: { margin: '2px 12px' } }), this.linkStatus, this.modeHelp);
     for (const el of [this.serialFields, this.ethFields, this.udpBox]) el.style.marginTop = '10px';
     // --- aircraft
@@ -347,7 +347,7 @@ export const page = {
       : list.map(d => h('div', { class: 'row', style: { gap: '8px', alignItems: 'center', marginTop: '6px' } },
           h('span', { class: `dot ${d.fc_connected ? 'ok' : 'warn'}`, title: d.fc_connected ? 'flight controller connected' : 'flight controller not connected' }),
           h('b', {}, d.drone_id || 'drone'), h('span', { class: 'mono' }, d.address),
-          h('span', { class: 'faint' }, `system ${d.system_id ?? '?'} · ${d.siyi ? 'HM30 cable' : d.wired ? 'Ethernet' : 'Wi-Fi (bench only)'}`
+          h('span', { class: 'faint' }, `system ${d.system_id ?? '?'} · ${d.siyi ? 'HM30 cable' : d.routed ? 'HM30 on your router' : d.wired ? 'Ethernet' : 'Wi-Fi (bench only)'}`
             + (d.also?.length ? ` · also at ${d.also.join(', ')}` : '')),
           h('button', { class: 'btn sm primary', style: { marginLeft: 'auto' }, onclick: () => this.useDrone(d) }, 'Connect'))));
   },
@@ -365,9 +365,9 @@ export const page = {
     if (now - this.downSince < 6000 || now - (this.autoAt || 0) < 20000) return;
     this.autoAt = now;
     this.findDrones(false).then(list => {
-      const wired = list.filter(d => d.siyi || d.wired);
+      const wired = list.filter(d => d.siyi || d.wired || d.routed);
       if (wired.length === 1 && !linkUp()) {
-        toast('Drone found', `${wired[0].drone_id} at ${wired[0].address} on the HM30 cable — connecting.`, 'ok');
+        toast('Drone found', `${wired[0].drone_id} at ${wired[0].address} ${wired[0].routed ? 'on your router' : 'on the HM30 cable'}, connecting.`, 'ok');
         this.useDrone(wired[0]);
       }
     });
@@ -380,7 +380,7 @@ export const page = {
   showFieldLink() {
     const field = store.mode !== 'sim', udp = this.fieldLink === 'udp';
     this.linkSeg.style.display = field && features.has('serial') && features.has('network') ? '' : 'none';
-    this.camBtn.style.display = field && udp ? '' : 'none';   // video needs the IP link
+    this.camBtn.style.display = this.rawBtn.style.display = field && udp ? '' : 'none';   // video needs the IP link
     this.linkSeg.querySelectorAll('button').forEach(b => b.classList.toggle('active', b.dataset.link === this.fieldLink));
     this.serialFields.style.display = field && !udp ? '' : 'none';
     this.ethFields.style.display = field && udp ? '' : 'none';
@@ -544,7 +544,7 @@ export const page = {
       ...this.fcView(tbl)]);
   },
   /** Flight controller, shown apart (2026-12-10, user): it is on the drone only, wired to the drone computer and
-   *  talking micro XRCE-DDS; never on the laptop's network. Its state comes from each drone's own report. */
+   *  talking micro XRCE-DDS. Its state comes from each drone's own report. */
   fcView(tbl) {
     const drones = store.fleet || [];
     if (!drones.length) return [];
@@ -553,7 +553,7 @@ export const page = {
         const fc = linksOf(dr).fc || {}, st = fc.status || {}, ok = !!st.nav;
         return h('tr', {},
           h('td', {}, h('span', { class: `dot ${ok ? 'ok' : isFresh(dr) ? 'bad' : 'warn'}` }), ' ', h('b', {}, dr.label || dr.drone_id)),
-          h('td', { class: 'faint' }, 'PX4 192.168.1.10 ⇄ drone computer 192.168.1.50 : UDP 8888 (micro XRCE-DDS) — Ethernet inside the drone, not reachable from this laptop'),
+          h('td', { class: 'faint' }, 'PX4 192.168.1.10 ⇄ drone computer 192.168.1.50 : UDP 8888 (micro XRCE-DDS), Ethernet inside the drone'),
           h('td', { class: 'mono' }, !isFresh(dr) ? 'drone not reporting' : ok ? `connected · ${st.nav}${st.arming ? ' · ' + st.arming : ''}` : 'NO DATA from the flight controller'));
       }))];
   },
@@ -592,7 +592,7 @@ export const page = {
     if (s.stateOk && serverMode === undefined && !this.modeClaimed) { this.modeClaimed = true; api('/api/fleet/use', { mode: store.mode }).catch(() => {}); }
     else if (serverMode && serverMode !== store.mode && this.root) { this.setMode(serverMode, true); return; }
     const st = s.state || {}, t = st.traffic || {}, conn = st.connection || {}, up = linkUp(), drones = s.fleet;
-    this.camBtn.sync();
+    this.camBtn.sync(); if (store.mode === 'sim') this.rawBtn.sync();
     this.loadNetworks();
     this.loadNearby();
     this.moreLinks.update(st);

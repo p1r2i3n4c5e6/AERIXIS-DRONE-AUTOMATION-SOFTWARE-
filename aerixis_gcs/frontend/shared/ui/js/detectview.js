@@ -2,24 +2,24 @@
 // person boxes, http://<drone computer>:8080/stream.mjpg - in one window, the space split between the drones
 // (1 = full, 2 = side by side, 3-4 = 2 x 2, ...). Opening it closes the raw RTSP camera window, so the radio link
 // carries one video per drone, not two. Closing it drops every stream: a drone encodes preview video only while
-// someone watches. The raw camera window stays available from this view's header ("Raw camera").
-// Drones are found like Onboard calibration does it (GCS server: /api/onboard/discover).
+// someone watches. Drones are found like Onboard calibration does it (GCS server: /api/onboard/discover).
+// Raw feed (2026-12-24, user): the same window, switched to every A8 camera straight from the cameras (rawfeed.js), never
+// through a drone's computer. Only one of the two runs at a time.
 import { h, icon, api, store, toast } from './core.js';
-import { cameraUrl, cameraOpen } from './camerawin.js';
+import { CAMERA_URL, cameraUrl, cameraOpen } from './camerawin.js';
+import { createRawFeed, layoutFor, splitGrid, SHAKY } from './rawfeed.js';
+export { layoutFor };
 
 const COLOR = '#2f7de1';
 const STREAM_PORT = 8080;          // hybrid_tracker --stream (onboard_web.py CAMERA_STREAM_PORT)
 const RETRY_MS = 3000;
 let view = null, grid = null, status = null, empty = null, open = false, generation = 0;
-let tiles = [];
+let tiles = [], raw = null, mode = 'detect', wantedCamera = '';
+const MODES = {
+  detect: { title: 'Live detection', sub: 'From each drone\'s computer, with the people it found' },
+  raw: { title: 'Raw feed', sub: 'Every A8 camera, straight from the camera' } };
 
 export const streamUrl = ip => `http://${ip}:${STREAM_PORT}/stream.mjpg`;
-
-/** Columns x rows for n tiles: as square as possible, wider than tall. */
-export function layoutFor(n) {
-  const cols = Math.max(1, Math.ceil(Math.sqrt(n)));
-  return { cols, rows: Math.max(1, Math.ceil(n / cols)) };
-}
 
 export async function discover(fresh) {
   try {
@@ -79,62 +79,114 @@ export function makeTile(panel, alive = () => open) {
 }
 
 function stopAll() {
+  raw?.stop();
   tiles.forEach(t => t.stop());
   tiles = [];
   grid.replaceChildren();
 }
+const showEmpty = on => { empty.hidden = !on; grid.hidden = on; };
 
-async function load(fresh = false) {
+function load(fresh = false) { return mode === 'raw' ? loadRaw(fresh) : loadDetection(fresh); }
+
+async function loadDetection(fresh) {
   const id = ++generation;
   setStatus('warn', 'Looking for the drones on this network…');
   const panels = await discover(fresh);
   if (id !== generation || !open) return;
   stopAll();
-  if (!panels.length) {
-    empty.hidden = false; grid.hidden = true;
-    setStatus('bad', 'No drone computer found');
-    return;
-  }
-  empty.hidden = true; grid.hidden = false;
+  showEmpty(!panels.length);
+  if (!panels.length) { setStatus('bad', 'No drone computer found'); return; }
   const sorted = sortPanels(panels);
-  const { cols, rows } = layoutFor(sorted.length);
-  grid.style.gridTemplateColumns = `repeat(${cols}, minmax(0, 1fr))`;
-  grid.style.gridTemplateRows = `repeat(${rows}, minmax(0, 1fr))`;
+  splitGrid(grid, sorted.length);
   tiles = sorted.map(p => makeTile(p));
   grid.replaceChildren(...tiles);
-  setStatus('ok', `${sorted.length} drone${sorted.length > 1 ? 's' : ''} · onboard detection video (boxes drawn on the drone)`);
+  setStatus('ok', `${sorted.length} drone${sorted.length > 1 ? 's' : ''} with detection video (boxes drawn on the drone)`);
 }
 
-async function rawCamera() {
+/** Every A8 camera. The server keeps looking: a camera that is switched on later appears by itself. */
+function loadRaw(fresh) {
+  generation += 1;
+  if (fresh) api('/api/net/scan', {}).catch(e => toast('Search not started', e.message, 'warn'));
+  raw ||= createRawFeed(grid, { player: playerWindow, camera: cameraUrl() === CAMERA_URL ? '' : cameraUrl(), onList: showCameras });
+  if (!grid.children.length) { showEmpty(false); setStatus('warn', 'Looking for the cameras…'); }
+  raw.start();
+}
+let seen = 0;
+function showCameras(cameras, error) {
+  if (!open || mode !== 'raw') return;
+  if (error) { setStatus('bad', error); return; }
+  const live = cameras.filter(c => c.state === 'live').length;
+  seen = cameras.length ? Date.now() : seen || Date.now();
+  // The first search takes a few seconds: only then "none" is an answer.
+  showEmpty(!cameras.length && Date.now() - seen > 6000);
+  if (cameras.some(c => c.shaky)) setStatus('warn', SHAKY);
+  else setStatus(live ? 'ok' : cameras.length ? 'warn' : empty.hidden ? 'warn' : 'bad', !cameras.length ? empty.hidden ? 'Looking for the cameras…' : 'No camera found'
+    : live === cameras.length ? `${live} camera${live > 1 ? 's' : ''}, straight from the camera${live > 1 ? 's' : ''}` : `${live} of ${cameras.length} cameras show video`);
+  if (wantedCamera && raw.showOnly(wantedCamera)) wantedCamera = '';
+}
+
+/** One camera in the separate player window of this computer (field_camera.py). This view closes: one video per camera over the radio. */
+async function playerWindow(url) {
   close();
   try {
-    if (cameraOpen()) { toast('Raw camera window', 'Already open.', 'ok'); return; }
-    const r = await api('/api/camera/window', { action: 'open', url: cameraUrl() });
-    toast('Raw camera window', r.result === 'opened' ? `Opening ${r.url} in its own window (a few seconds).` : 'Already open.', 'ok');
-  } catch (e) { toast('Raw camera window', e.message, 'warn', 9000); }
+    const r = await api('/api/camera/window', { action: 'open', url });
+    toast('Camera in its own window', r.result === 'opened' ? `Opening ${r.url} (a few seconds).` : 'Already open.', 'ok');
+  } catch (e) { toast('Camera window', e.message, 'warn', 9000); }
+}
+/** The whole split screen in a window of its own, for a second screen or beside the map. */
+function ownWindow() {
+  const made = window.open('/ui/raw.html', 'aerixis-raw', 'popup,width=1280,height=760');
+  if (made) close(); else toast('Window blocked', 'Allow this page to open windows, then press the button again.', 'warn');
 }
 
+/** Back to the map: the same video goes on in the small box in its left corner (detectpip.js). */
+function minimise() {
+  const which = mode;
+  close();
+  if (location.hash.split('/')[0] !== '#live') location.hash = '#live';
+  setTimeout(() => window.dispatchEvent(new CustomEvent('aerixis:pip', { detail: which })), 50);
+}
+
+function setMode(next) {
+  mode = next; seen = 0;
+  view.setAttribute('aria-label', MODES[mode].title);
+  view.querySelector('.oc-title b').textContent = MODES[mode].title;
+  view.querySelector('.oc-title small').textContent = MODES[mode].sub;
+  view.querySelectorAll('[data-video]').forEach(b => { b.classList.toggle('active', b.dataset.video === mode); b.setAttribute('aria-pressed', String(b.dataset.video === mode)); });
+  view.querySelectorAll('[data-for]').forEach(el => { el.hidden = el.dataset.for !== mode; });
+}
+function switchTo(next) { if (next === mode) return; stopAll(); setMode(next); load(); }
+
 function build() {
-  status = h('div', { class: 'oc-status' });
+  status = h('div', { class: 'oc-status', role: 'status' });
   grid = h('div', { class: 'dv-grid' });
+  const again = () => h('button', { class: 'btn primary', style: { '--accent': COLOR }, onclick: () => load(true) }, h('span', { html: icon('refresh') }), 'Search again');
   empty = h('div', { class: 'oc-empty', hidden: true },
     h('div', { class: 'oc-empty-ic', html: icon('camera') }),
-    h('h2', {}, 'No drone video found'),
-    h('p', {}, 'The detection video comes from each drone computer over the drone network (Wi-Fi, hotspot or the IP radio), not the telemetry radio.'),
-    h('ol', {}, h('li', {}, 'Put this laptop on the same network as the drones.'),
-      h('li', {}, 'Check the drone computer is on and its camera is set to Track or Preview.'),
-      h('li', {}, 'Search again.')),
-    h('button', { class: 'btn primary', style: { '--accent': COLOR }, onclick: () => load(true) }, h('span', { html: icon('refresh') }), 'Search again'));
+    h('div', { 'data-for': 'detect' }, h('h2', {}, 'No drone video found'),
+      h('p', {}, 'The detection video comes from each drone computer over the drone network (Wi-Fi, hotspot or the IP radio), not the telemetry radio.'),
+      h('ol', {}, h('li', {}, 'Put this laptop on the same network as the drones.'),
+        h('li', {}, 'Check the drone computer is on and its camera is set to Track or Preview.'),
+        h('li', {}, 'Search again.')), again()),
+    h('div', { 'data-for': 'raw' }, h('h2', {}, 'No camera found'),
+      h('p', {}, 'This window shows every A8 camera that this computer can reach. They appear by themselves.'),
+      h('ol', {}, h('li', {}, 'Switch the drone on: the camera needs its power.'),
+        h('li', {}, 'HM30: plug it into this laptop or into a LAN port of your router.'),
+        h('li', {}, 'MK15: join it to the router\'s Wi-Fi, open AERIXIS Link and press Start.')), again()));
+  const tab = (id, title) => h('button', { 'data-video': id, title, onclick: () => switchTo(id) }, MODES[id].title);
   view = h('div', { class: 'oc-view dv-view', id: 'detect-view', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Live detection', hidden: true },
     h('header', { class: 'oc-bar' },
       h('button', { class: 'oc-back', title: 'Back to mission control (Esc)', onclick: () => close() },
         h('span', { html: '<svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg>' }), h('b', {}, 'Back')),
       h('div', { class: 'oc-title' }, h('span', { class: 'oc-ic dv-ic', html: icon('camera') }),
-        h('div', {}, h('b', {}, 'Live detection'), h('small', {}, 'Every drone camera with its detections'))),
+        h('div', {}, h('b', {}, 'Live detection'), h('small', {}, ''))),
+      h('div', { class: 'seg dv-seg', role: 'group', 'aria-label': 'Which video' }, tab('detect', 'The drones\' own video with a box around every person found'), tab('raw', 'Every A8 camera, straight from the camera')),
       h('div', { class: 'oc-tools' },
-        h('button', { class: 'btn', title: 'Search the network for drones again', onclick: () => load(true) }, h('span', { html: icon('refresh') }), 'Search again'),
-        h('button', { class: 'btn', title: 'Close this view and open the raw camera video (RTSP) in its own window', onclick: () => rawCamera() },
-          h('span', { html: icon('camera') }), 'Raw camera')),
+        h('button', { class: 'btn', title: 'Search the network again', onclick: () => load(true) }, h('span', { html: icon('refresh') }), 'Search again'),
+        h('button', { class: 'btn', 'data-for': 'raw', title: 'All cameras in a window of their own, for a second screen or beside the map', onclick: () => ownWindow() },
+          h('span', { html: icon('external') }), 'Own window'),
+        h('button', { class: 'btn', title: 'Small box in the left corner of the Operations map', onclick: () => minimise() },
+          h('span', { html: '<svg viewBox="0 0 24 24"><path d="M4 5h16v14H4z"/><path d="M4 13h7v6H4z"/></svg>' }), 'Small box')),
       status),
     h('div', { class: 'oc-body dv-body' }, grid, empty));
   document.body.append(view);
@@ -154,16 +206,20 @@ export const sortPanels = panels => [...panels].sort((a, b) => String(a.drone_id
 
 export function detectViewOpen() { return open; }
 
-export async function openDetectView() {
+/** Every A8 camera in one split screen, straight from the cameras. ``url``: show this one large first. */
+export function openRawFeed(url = '') { wantedCamera = url; return openDetectView('raw'); }
+
+export async function openDetectView(which = 'detect') {
   if (!view) build();
-  if (open) return;
+  if (open) { switchTo(which); return; }
   open = true;
+  setMode(which);
   view.hidden = false;
   document.documentElement.classList.add('oc-open');
   requestAnimationFrame(() => requestAnimationFrame(() => view.classList.add('in')));
   window.dispatchEvent(new CustomEvent('aerixis:detectview', { detail: true }));   // the small box pauses
-  await closeRawCamera();                  // one video over the radio, not two
-  load();
+  await closeRawCamera(which === 'raw' ? 'The Raw feed shows this camera now.' : undefined);         // one video over the radio, not two
+  if (open) load();
   setTimeout(() => view.querySelector('.oc-back')?.focus(), 50);
 }
 

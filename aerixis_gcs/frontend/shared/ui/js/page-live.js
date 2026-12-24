@@ -15,7 +15,7 @@ import { DRONE_COLORS, autoZoom } from './mapview.js';
 import { createDetectPip } from './detectpip.js';
 import { createGlMap } from './mapview-gl.js';
 import { sim } from './simarena.js';
-import { cameraButton, cameraAvailable } from './camerawin.js';
+import { cameraButton, rawButton, cameraAvailable } from './camerawin.js';
 import { fromLive, treeViewer, legend } from './tree.js';
 import { gnss, problems, readyToFly } from './dronecard.js';
 import { btLogView } from './btlog.js';
@@ -156,8 +156,9 @@ export const page = {
     const tools = h('div', { class: 'ox-tools ox-glass' },
       h('button', { class: 'ox-btn', onclick: () => { this.map?.resetView(); this.map?.follow(this.points || []); } }, 'Follow fleet'),
       h('button', { class: 'ox-btn', onclick: () => this.map?.clearTrails() }, 'Clear trails'),
-      // Camera button (2026-12-13, user): the detection video in a small box on the map (detectpip.js).
-      this.camBtn = cameraButton('ox-btn', { toggle: () => this.pip?.toggle(), isOpen: () => !!this.pip?.isOpen() }),
+      // Two video buttons (2026-12-13 and 2026-12-24, user): the same small box on the map (detectpip.js) shows either one.
+      this.camBtn = cameraButton('ox-btn', { toggle: () => this.pip?.toggle('detect'), isOpen: () => !!this.pip?.isOpen('detect') }),
+      this.rawBtn = rawButton('ox-btn', { toggle: () => this.pip?.toggle('raw'), isOpen: () => !!this.pip?.isOpen('raw') }),
       this.fullBtn = h('button', { class: 'ox-btn ox-full-btn', title: 'Full window: hide the menu and the top bar (Esc to leave)', onclick: () => this.setFullWindow(!this.fullWindow) }, 'Full window'));
     // Full window (2026-12-06, user): inside AERIXIS, not the laptop's full screen. Default ON. The menu and the top
     // bar hide; the emergency button, link status and flight controls move onto the map in a glass card; the top
@@ -196,10 +197,10 @@ export const page = {
     root.append(this.ox);
     this.map = createGlMap(this.mapBox);
     this.autoZoom = autoZoom(this.map, this.mapBox);
-    this.pip = createDetectPip(this.ox, this.mapBox, { onLayout: () => { this.map?.resize(); this.camBtn?.sync(); } });
+    this.pip = createDetectPip(this.ox, this.mapBox, { onLayout: () => { this.map?.resize(); this.camBtn?.sync(); this.rawBtn?.sync(); } });
     // No camera in this set-up (Settings -> Hardware): no camera button, and no video running behind it.
     this.camBtn.dataset.needs = 'camera';
-    features.on(() => { if (!features.has('camera') && this.pip.isOpen()) this.pip.toggle(); });
+    features.on(() => { if (!features.has('camera')) this.pip.close(); });
     // Empty map clicked: hide the drone panel and the sliders, like a professional GCS (drones/markers excluded).
     this.map.onBackgroundClick?.(() => { if (this.detailOpen) this.openDetail(false); if (this.tuneOpen) this.openTune(false); });
     window.addEventListener('aerixis:page', e => this.applyFullWindow(e.detail === 'live'));
@@ -439,7 +440,7 @@ export const page = {
   },
   update(s) {
     // Field: Live detection works over any network that reaches the drone computers (not only a UDP link).
-    if (this.camBtn) { this.camBtn.sync(); this.camBtn.style.display = (cameraAvailable() || store.mode !== 'sim') ? '' : 'none'; }
+    if (this.camBtn) { this.camBtn.sync(); this.rawBtn.sync(); this.camBtn.style.display = (cameraAvailable() || store.mode !== 'sim') ? '' : 'none'; }
     const drones = s.fleet;
     if (!drones.length) { fill(this.fleetBar, [emptyState('drone', 'No aircraft', 'Add aircraft in step 1.')]); return; }
     if (!this.selected || !drones.some(d => d.drone_id === this.selected)) this.selected = drones[0].drone_id;

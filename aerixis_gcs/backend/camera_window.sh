@@ -12,10 +12,12 @@ URL=${1:-rtsp://192.168.144.25:8554/main.264}
 # and the best decoder (hardware vah264dec / vah265dec when present) for whatever the camera sends.
 # Through an MK15 Wi-Fi hotspot (the camera is behind a gateway) UDP video lost 14-30 % of its packets = blocky picture;
 # TCP lost none at 25 fps (measured 2026-12-23). On the HM30 cable the camera is on the laptop's own network: UDP, no buffer.
+# With the HM30 on a router (2026-12-24) it is on that network too, but the way there is Wi-Fi: TCP.
 HOST=$(echo "$URL" | sed -E 's#^rtsp://([^/@]*@)?([^:/]+).*#\2#')
 MODE=(latency=0 drop-on-latency=true)
 # The AERIXIS Link app on an MK15 (address outside 192.168.144.x) passes the camera on by TCP only.
-if [[ "$HOST" != 192.168.144.* ]] || ip route get "$HOST" 2>/dev/null | grep -q ' via '; then MODE=(protocols=tcp latency=100); fi
+WAY=$(ip route get "$HOST" 2>/dev/null); DEV=$(sed -nE '1s/.* dev ([^ ]+).*/\1/p' <<<"$WAY")
+if [[ "$HOST" != 192.168.144.* || "$WAY" == *" via "* || -e "/sys/class/net/$DEV/wireless" ]]; then MODE=(protocols=tcp latency=100); fi
 LOG=$(mktemp); trap 'rm -f "$LOG"' EXIT
 echo "AERIXIS camera window: $URL (H.264 or H.265, decoder chosen automatically). Close the window or press Ctrl+C to stop."
 while true; do

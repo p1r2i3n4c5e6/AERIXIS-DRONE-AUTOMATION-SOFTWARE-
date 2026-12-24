@@ -7,6 +7,7 @@ import os
 import re
 import shutil
 import signal
+import socket
 import subprocess
 import threading
 from pathlib import Path
@@ -18,6 +19,26 @@ TITLE = 'AERIXIS camera'
 DEFAULT_URL = 'rtsp://192.168.144.25:8554/main.264'
 # Passed as one argument (no shell), still kept to a plain rtsp://host[:port]/path.
 URL_RE = re.compile(r'^rtsp://[A-Za-z0-9.\-]{1,253}(:\d{1,5})?(/[A-Za-z0-9._\-/]{0,200})?$')
+
+
+def describe(url, timeout=2.0):
+    """What an RTSP camera says about its video (its own address, H.264 or H.265), '' when it does not answer. Opens no video."""
+    host, _, port = url[7:].split('/')[0].partition(':')
+    text = b''
+    try:
+        with socket.create_connection((host, int(port or 554)), timeout=timeout) as link:
+            link.settimeout(timeout)
+            link.sendall(f'DESCRIBE {url} RTSP/1.0\r\nCSeq: 2\r\nAccept: application/sdp\r\nUser-Agent: AERIXIS\r\n\r\n'.encode())
+            while len(text) < 16000 and b'm=video' not in text:
+                part = link.recv(4096)
+                if not part:
+                    break
+                text += part
+            if b'a=rtpmap' not in text:
+                text += link.recv(4096)
+    except (OSError, ValueError):
+        pass
+    return text.decode('utf-8', 'replace')
 
 
 def player(url, env, windows=osnet.WINDOWS):

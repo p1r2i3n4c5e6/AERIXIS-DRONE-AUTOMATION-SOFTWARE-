@@ -56,8 +56,8 @@ private networks (the HM30 cable, your router, an MK15 hotspot), and nothing fro
 still shows "no heartbeat", open **Help desk** in the program: it checks the firewall, the cable, the
 Wi-Fi and the drone one after the other, and has an **Allow it** button.
 
-**Camera in its own window:** needs a video player on Windows. Install VLC from videolan.org. *Live
-detection* works without it.
+**Raw feed** (every camera in one window) and the camera window: they need VLC on Windows. Install it from
+videolan.org. *Live detection* works without it.
 
 ## Updates
 

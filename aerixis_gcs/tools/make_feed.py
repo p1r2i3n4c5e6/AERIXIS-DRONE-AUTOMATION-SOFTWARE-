@@ -109,7 +109,7 @@ def notes(version, commits=()):
             out['important'] = 'yes' in line.lower()
         elif line and not line.startswith('#'):
             out['summary'] = (out['summary'] + ' ' + line).strip()
-    seen = {f['title'].lower() for f in out['features']}
+    seen = {f['title'].lower() for f in out['features']} | {out['title'].lower()}      # the first line of a commit is often the title
     out['features'] = [f for f in (feature(c) for c in commits) if f and f['title'].lower() not in seen][:20] + out['features']
     return out
 

@@ -10,6 +10,9 @@ import sys
 RESERVED = []
 
 
+os.environ['AERIXIS_NETWORK_CHANGES'] = '0'                 # no test may give this computer another address (backend/drone_net.py)
+
+
 def pytest_configure(config):
     if sys.platform == 'win32':
         return

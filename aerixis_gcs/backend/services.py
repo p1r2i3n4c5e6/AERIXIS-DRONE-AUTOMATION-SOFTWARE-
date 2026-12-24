@@ -10,6 +10,7 @@ import time
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+import drone_net
 import gatekeeper
 import hardware
 import helpdesk
@@ -17,9 +18,11 @@ import osnet
 import speech
 import system_access
 from accounts import KEEP_SESSION_S, Accounts, SignInRefused
+from drone_net import DroneNet
 from gatekeeper import Gatekeeper, Refused
 from lan_door import LanDoor
 from netscan import Scanner
+from raw_video import RawVideo
 from swarm_facts import SwarmFacts
 from updater import Updater
 
@@ -65,8 +68,10 @@ class Services:
         self.facts = parts.get('facts') or SwarmFacts(bridge, fleet, pairing)
         self.accounts = parts.get('accounts') or Accounts(config_dir, self.facts.flying)
         self.gate = parts.get('gate') or Gatekeeper(self.accounts)
-        self.scanner = parts.get('scanner') or Scanner(config_dir, busy=self.facts.busy, drones=self.facts.drones,
+        self.way = parts.get('way') or DroneNet(config_dir)
+        self.scanner = parts.get('scanner') or Scanner(config_dir, busy=self.facts.busy, drones=self.facts.drones, way=self.way,
                                                        on_found=pairing.set_auto if pairing is not None else None)
+        self.raw = parts.get('raw') or RawVideo(self.scanner.cameras)
         self.hardware = parts.get('hardware') or hardware.HardwareProfile(config_dir)
         self.updates = parts.get('updates') or Updater(config_dir, version, self.facts.flying, self.accounts.log)
         self.door = parts.get('door') or LanDoor(config_dir, self.accounts)
@@ -91,6 +96,7 @@ class Services:
             '/api/speak': lambda who, r, h: speech.say(r.get('text'), r.get('volume', 1), r.get('rate', 1), bool(r.get('urgent'))),
             '/api/access/repair': lambda who, r, h: system_access.repair(str(r.get('what') or 'firewall')),
             '/api/access/route': lambda who, r, h: system_access.add_route(str(r.get('via') or '')),
+            '/api/access/drone-net': self._drone_net,
             '/api/lan/apps': lambda who, r, h: self.door.open_apps(bool(r.get('on', True))),
             '/api/lan/remote': lambda who, r, h: self.door.set_remote(bool(r.get('on')))}
 
@@ -102,7 +108,9 @@ class Services:
         return self
 
     def close(self):
+        self.raw.close()
         self.scanner.close()
+        self.way.close()
         self.updates.close()
         self.door.close()
 
@@ -223,6 +231,26 @@ class Services:
         self.accounts.set_settings(request.get('lock_this_computer'), request.get('idle_hours'))
         self.accounts.log('security settings changed', who['name'])
         return self._security(who, {})
+
+    def _drone_net(self, who, request, handler):
+        """This computer's second address, on the network of a drone whose HM30 is on a router."""
+        if not request.get('on', True):
+            return self.way.switch_off()
+        state = self.way.state()
+        offer = state['offer']
+        if offer is None and state['declined']:
+            out = self.way.wanted(state['declined']['router'])
+            self.scanner.scan_now()
+            return out
+        if offer is None:
+            raise ValueError('No drone is waiting for it on this network')
+        address = self.way.free(offer['device'])
+        if address is None:
+            raise ValueError(drone_net.TAKEN)
+        system_access.add_address(offer['device'], address)
+        self.way.done_by_admin(offer['device'], address, offer['router'])
+        self.scanner.scan_now()
+        return dict(ok=True, text=f'This computer now also has the address {address}, until it restarts.')
 
     def _set_hardware(self, who, request, handler):
         out = self.hardware.reset() if request.get('reset') else self.hardware.save(request.get('chosen') or {}, request.get('name') or '')

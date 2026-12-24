@@ -138,17 +138,29 @@ def ethernet_scan(ifaces):
 
 def interfaces():
     """[{device, type, connection, addresses, up, speed_mbps, ssid}] for real interfaces."""
-    return [{k: a[k] for k in ('device', 'type', 'connection', 'addresses', 'up', 'speed_mbps', 'ssid')} for a in osnet.adapters()]
+    return [{k: a[k] for k in ('device', 'type', 'connection', 'addresses', 'up', 'speed_mbps', 'ssid', 'gateway')} for a in osnet.adapters()]
+
+
+def _nets(iface):
+    out = []
+    for a in iface['addresses']:
+        try:
+            out.append(ipaddress.ip_interface(a).network)
+        except ValueError:
+            pass
+    return out
+
+
+def on_router(iface):
+    """Is the HM30 on a router that this adapter leads to (and not on its own cable)? 2026-12-24"""
+    return bool(iface.get('gateway')) and ipaddress.ip_address(iface['gateway']) not in SIYI_NET and any(n.overlaps(SIYI_NET) for n in _nets(iface))
 
 
 def label(iface):
     """Plain name for one interface: what it is for in AERIXIS."""
-    nets = []
-    for a in iface['addresses']:
-        try:
-            nets.append(ipaddress.ip_interface(a).network)
-        except ValueError:
-            pass
+    nets = _nets(iface)
+    if on_router(iface):
+        return (f'Wi-Fi "{iface["ssid"]}"' if iface['type'] == 'wifi' else 'Ethernet to the router') + ' with the HM30 on its LAN port'
     if any(n.subnet_of(SIYI_NET) or n == SIYI_NET for n in nets):
         return 'Drone link: SIYI HM30 ground unit (telemetry + video)'
     if iface['type'] == 'wifi':
@@ -178,7 +190,7 @@ def snapshot(telemetry=None):
                         iface['telemetry'] = True
                 except ValueError:
                     pass
-    siyi_up = any(i['up'] and i['label'].startswith('Drone link') for i in ifaces)
+    siyi_up = any(i['up'] and any(n.overlaps(SIYI_NET) for n in _nets(i)) for i in ifaces)
     answers = osnet.ping_many([d[0] for d in DEVICES]) if siyi_up else {}
     times = [answers.get(d[0]) for d in DEVICES]
     devices = [dict(ip=ip, name=name, detail=detail, ms=ms, telemetry=(ip == host)) for (ip, name, detail), ms in zip(DEVICES, times)]
@@ -206,9 +218,11 @@ def find_drones(fresh=True, hints=()):
             continue
         via = next((i for i in ifaces for a in i['addresses'] if ip in ipaddress.ip_interface(a).network), None)
         wired = bool(via and via['type'] == 'ethernet')
+        routed = bool(via and on_router(via))
         out.append(dict(p, via_device=via['device'] if via else '', via_label=label(via) if via else 'unknown network',
-                        wired=wired, siyi=ip in SIYI_NET, port=14550, listen_port=14551))
-    out.sort(key=lambda d: (not d['siyi'], not d['wired'], d['drone_id'], d['address']))
+                        wired=wired, siyi=ip in SIYI_NET and not routed, routed=routed, port=14550, listen_port=14551))
+    # On a router every MK15 answers for its own 192.168.144.20 as well: the drone's address in the router's range is the sure one.
+    out.sort(key=lambda d: (not d['siyi'], not d['wired'], d['routed'] and ipaddress.ip_address(d['address']) in SIYI_NET, d['drone_id'], d['address']))
     # One entry per drone (2026-12-09, user: "drone0 twice"): a Pi has several addresses on one cable (HM30
     # 192.168.144.20, FC network 192.168.1.50, ...); the same drone ID + system ID + host name is one drone. The
     # best address (HM30, then wired) is kept; the others are listed as "also reachable at".

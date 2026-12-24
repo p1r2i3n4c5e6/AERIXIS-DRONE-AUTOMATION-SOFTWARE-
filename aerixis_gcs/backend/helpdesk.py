@@ -42,9 +42,12 @@ def checks(facts):
         out.append(item('network', 'This computer', 'ok', f'Connected: {names}.'))
     else:
         out.append(item('network', 'This computer', 'bad', 'No network. Join the router\'s Wi-Fi, or plug in the HM30 cable.'))
-    same = [n for n in networks if n['network'] == '192.168.144.0/24']
+    same = [n for n in networks if n['network'] == '192.168.144.0/24' or n.get('drone_ip')]
     if len(same) > 1:
         out.append(item('twice', 'Two paths to 192.168.144.x', 'bad', 'Two adapters are on the drone network at once, so data may leave by the wrong one. Unplug one of them.'))
+    if (net.get('way') or {}).get('offer'):
+        out.append(item('way', 'HM30 on the router', 'bad', 'A drone answers on this router, but this computer has no address on the drone\'s network yet.',
+                        dict(label='Open Networks', action='networks')))
     # 3. The operating system.
     if access['firewall'] == 'missing':
         out.append(item('firewall', 'Firewall', 'bad', 'Windows blocks the drone\'s data for this program.', dict(label='Allow it', action='firewall')))
@@ -56,7 +59,7 @@ def checks(facts):
     if access['serial'] == 'missing':
         out.append(item('serial', 'USB radio', 'bad', 'This user may not open USB radios.', dict(label='Allow it', action='serial')))
     # 4. MK15 / HM30.
-    hubs = [d for n in networks for d in n['devices'] if d['kind'] in ('mk15', 'ground')]
+    hubs = [d for n in networks for d in n['devices'] if d['kind'] in ('mk15', 'ground', 'drone')]
     here = [d for d in hubs if d['status'] != 'missing']
     serial = (state.get('connection') or {}).get('type') == 'serial' or any(k.get('type') == 'serial' for k in state.get('links') or [])
     if here:
@@ -75,7 +78,7 @@ def checks(facts):
         out.append(item('hub', 'MK15 / HM30', 'bad', 'None found.' + (' Only the router answers: it may keep Wi-Fi devices apart ("client isolation" or a guest network). Switch that off in the router.'
                                                                     if lonely else ' Is the MK15 on the same router, with AERIXIS Link running?'), dict(label='Search again', action='scan')))
     # 5. The drone computer.
-    computers = [(d, b) for d in here for b in d['behind'] if b['kind'] == 'pi'] + [(d, d) for n in networks for d in n['devices'] if d['kind'] == 'pi' and not any(h['kind'] == 'ground' for h in here)]
+    computers = [(d, b) for d in here for b in d['behind'] if b['kind'] == 'pi'] + [(d, d) for n in networks for d in n['devices'] if d['kind'] == 'pi' and not any(h['kind'] in ('ground', 'drone') for h in here)]
     up = [b for _, b in computers if b['status'] == 'on']
     if up:
         out.append(item('pi', 'Drone computer', 'ok', f'{len(up)} answer{"s" if len(up) == 1 else ""}.'))

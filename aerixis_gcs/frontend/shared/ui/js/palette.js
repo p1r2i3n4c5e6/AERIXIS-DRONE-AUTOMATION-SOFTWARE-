@@ -4,7 +4,7 @@ import { h, icon, api, store, toast, isFresh } from './core.js';
 import { toggleDark } from './appearance.js?v=1';
 import { openEmergency } from './emergency.js';
 import { openOnboardCal } from './onboardcal.js?v=14';
-import { openDetectView } from './detectview.js';
+import { openDetectView, openRawFeed } from './detectview.js';
 import { session, openSignIn, signOut } from './session.js';
 import { voice } from './voice.js';
 
@@ -14,6 +14,7 @@ function commands(pages) {
   const d = session.data || {}, list = pages.map(p => ['Pages', p.title, p.sub, p.ic, go('#' + p.id), p.id]);
   list.push(['Pages', 'Onboard panel', 'The drone\'s own set-up page', 'chip', () => openOnboardCal(), 'calibration sensors raspberry pi', 'onboard'],
     ['Pages', 'Live detection', 'Every drone camera with its detections', 'camera', () => openDetectView(), 'video person ai', 'camera'],
+    ['Pages', 'Raw feed', 'Every A8 camera in one split screen, straight from the cameras', 'camera', () => openRawFeed(), 'video live rtsp a8 mini', 'camera'],
     ['Pages', 'Emergency view', 'Opens the page; nothing is sent', 'warn', () => openEmergency(), 'rtl land return stop']);
   for (const x of store.fleet) list.push(['Drones', x.label || x.drone_id, `${x.drone_id} · ${isFresh(x) ? 'connected' : 'not connected'}`, 'drone', () => { location.hash = '#live'; }, 'aircraft']);
   list.push(['Do', 'Search the networks now', 'Find routers, MK15s and drones', 'refresh', () => { api('/api/net/scan', {}).catch(e => toast('Scan not started', e.message, 'warn')); location.hash = '#networks'; }, 'scan ip mk15 hm30'],

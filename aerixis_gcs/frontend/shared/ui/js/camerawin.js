@@ -2,7 +2,7 @@
 // HM30 ground unit) in its own low-latency window on this laptop - the GCS server runs backend/field_camera.py.
 // Simulation: the existing simulated camera window. Read-only: never the camera's control port (the Pi's tracker).
 import { h, icon, api, store, prefs, toast } from './core.js';
-import { openDetectView } from './detectview.js';
+import { openDetectView, openRawFeed } from './detectview.js';
 
 export const CAMERA_URL = 'rtsp://192.168.144.25:8554/main.264';
 export function cameraUrl() { return prefs.get('cameraUrl', CAMERA_URL) || CAMERA_URL; }
@@ -23,8 +23,17 @@ export async function toggleCameraWindow() {
   } catch (e) { toast('Camera window', e.message, 'warn', 9000); }
 }
 
+/** Raw feed button (2026-12-24, user): every A8 camera in one split screen, straight from the cameras. Not in simulation. */
+// opts.toggle / opts.isOpen, like cameraButton: the small box on the Operations map instead of the full view.
+export function rawButton(cls = 'btn sm', opts = {}) {
+  const button = h('button', { class: cls, 'data-needs': 'camera', title: 'Every A8 camera in one split screen, straight from the cameras', onclick: () => (opts.toggle ? opts.toggle() : openRawFeed()) },
+    h('span', { html: icon('camera') }), 'Raw feed');
+  button.sync = () => { button.style.display = store.mode === 'sim' ? 'none' : ''; button.classList.toggle('active', !!opts.isOpen?.()); };
+  return button;
+}
+
 /** Camera button (2026-12-13): field = Live detection, every drone's onboard detection video split in one view
- * (it closes the raw RTSP window; "Raw camera" inside the view opens it again). Simulation: the simulated camera
+ * (it closes the raw RTSP window; the Raw feed is one click away inside the view). Simulation: the simulated camera
  * window as before. Call .sync() on every page update. */
 // opts.toggle / opts.isOpen (2026-12-13, Operations page): open and close the small detection video box on the map
 // instead of the full Live detection view.

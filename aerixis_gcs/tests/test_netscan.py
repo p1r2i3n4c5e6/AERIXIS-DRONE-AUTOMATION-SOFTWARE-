@@ -28,13 +28,15 @@ class FakeNet:
     def idle_adapters(self): return [osnet._adapter(device='eth0', name='Ethernet', up=False)]
     def neighbours(self): return dict(self.macs)
     def routes(self): return self.route
-    def ping_many(self, ips, timeout_s=1.0): self.sent += len(ips); return {ip: self.alive[ip] for ip in ips if ip in self.alive}
+    def ping_many(self, ips, timeout_s=1.0, per_second=None): self.sent += len(ips); return {ip: self.alive[ip] for ip in ips if ip in self.alive}
     def port_open(self, ip, port, timeout=0.6): self.sent += 1; return port in self.ports.get(ip, ())
     def panel(self, ip, port=8090, timeout=2.5): return self.panels.get(ip)
     def camera(self, ip, port=8554, timeout=2.0): return ip in self.cameras
     def ssh(self, ip, port, timeout=2.0): return ip in self.ssh_on
     def link_app(self, ip, timeout=1.5): return None
     def host_name(self, ip): return {'192.168.1.50': 'Pixel'}.get(ip, '')
+    def camera_address(self, ip, port=8554, timeout=2.0): return '192.168.144.25' if ip in self.cameras else ''
+    def flight_controllers(self, ip, port=8090, timeout=7.0): return getattr(self, 'fcs', {}).get(ip, {})
 
 
 class Clock:
@@ -65,12 +67,12 @@ def test_router_then_mk15s_then_what_is_behind(lab):
     good, off, closed = d['192.168.1.33'], d['192.168.1.34'], d['192.168.1.35']
     assert good['status'] == 'on' and good['app'] == 'AERIXIS Link' and good['drone']['drone_id'] == 'drone1'
     behind = {b['kind']: b for b in good['behind']}
-    assert {k: b['status'] for k, b in behind.items()} == dict(air='on', pi='on', fc='on', camera='on')
+    assert {k: b['status'] for k, b in behind.items()} == dict(ground='on', air='on', pi='on', fc='on', camera='on')
     assert behind['pi']['ip'] == '192.168.144.21' and behind['pi']['also'] == ['192.168.1.50'] and behind['camera']['video'] == 'rtsp://192.168.1.33:8554/main.264'
     # The app accepts connections although the drone is off: that must never show as connected.
     assert off['status'] == 'wait' and 'Waiting for the drone' in off['hint']
     clock.now += 5; scanner.tick(); off = devices(scanner)['192.168.1.34']
-    assert {b['kind']: b['status'] for b in off['behind']} == dict(air='missing', pi='missing', fc='unknown', camera='missing')
+    assert {b['kind']: b['status'] for b in off['behind']} == dict(ground='unknown', air='missing', pi='missing', fc='unknown', camera='missing')
     assert closed['status'] == 'wait' and 'AERIXIS Link' in closed['hint'] and closed['behind'] == []
     assert found[-1] == ['192.168.1.33', '192.168.1.34']          # automatic pairing asks the MK15s that run the app
     assert d['192.168.1.50']['kind'] == 'phone' and d['192.168.1.60']['name'] == 'Raspberry Pi'
@@ -185,7 +187,7 @@ def test_the_app_lists_everything_it_sees_behind_its_mk15(lab):
     net.link_app = lambda ip, timeout=1.5: dict(app='AERIXIS Link', version='1.1.0', devices=seen) if ip == '192.168.1.33' else dict(app='AERIXIS Link', devices='all of them')
     scanner.tick()
     d = devices(scanner); behind = d['192.168.1.33']['behind']
-    assert [b['ip'] for b in behind] == ['192.168.144.11', '192.168.144.21', '192.168.1.10', '192.168.144.25', '192.168.144.7', '192.168.144.20', '192.168.144.60']
+    assert [b['ip'] for b in behind] == ['192.168.144.12', '192.168.144.11', '192.168.144.21', '192.168.1.10', '192.168.144.25', '192.168.144.7', '192.168.144.20', '192.168.144.60']
     names = {b['ip']: (b['kind'], b['name'], b['status']) for b in behind}
     assert names['192.168.144.60'] == ('device', 'Another device', 'on') and names['192.168.144.20'][1] == 'This MK15 (Android)'
     assert d['192.168.1.33']['app_version'] == '1.1.0' and d['192.168.1.34']['status'] == 'wait', 'a list that makes no sense changes nothing'

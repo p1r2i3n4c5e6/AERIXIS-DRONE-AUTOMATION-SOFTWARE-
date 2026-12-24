@@ -107,6 +107,24 @@ def repair(what='firewall'):
     return dict(ok=True, text='Log out and in again once, so Linux applies it.' if what == 'serial' else 'Allowed.')
 
 
+def add_address(device, address):
+    """One more address for an adapter, on the drone's network: an HM30 is plugged into the router this computer is on."""
+    if ipaddress.ip_address(str(address)) not in ipaddress.ip_network(DRONE_NET):
+        raise ValueError('That is not an address of the drone network')
+    if not any(a['device'] == device for a in osnet.adapters(max_age_s=0)):
+        raise ValueError('That network adapter is gone')
+    if osnet.WINDOWS:
+        if '"' in device:
+            raise ValueError('Rename this network adapter first: its name contains a quotation mark')
+        _as_admin_windows(f'address "{device}" {address}')
+        for _ in range(20):                          # it runs on its own, and Windows first checks that nobody has the address
+            if osnet.holds(address):
+                return
+            time.sleep(0.5)
+        raise ValueError('Windows did not take the address')
+    _as_admin_linux('ip', 'address', 'replace', f'{address}/24', 'dev', device)
+
+
 def add_route(via):
     """Reach the drone's own addresses through an MK15 hotspot that this computer is on right now."""
     gateways = {a['gateway'] for a in osnet.adapters(max_age_s=0) if a['gateway']}

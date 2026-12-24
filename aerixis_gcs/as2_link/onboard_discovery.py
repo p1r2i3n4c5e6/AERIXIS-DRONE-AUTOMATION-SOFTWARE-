@@ -44,7 +44,23 @@ def _panel(ip):
         return None
     vehicle = data.get('vehicle') or {}
     return {'address': str(ip), 'drone_id': str(data.get('drone_id') or ''), 'system_id': data.get('system_id'),
-            'hostname': str(data.get('hostname') or ''), 'fc_connected': bool(vehicle.get('connected'))}
+            'hostname': str(data.get('hostname') or ''), 'fc_connected': bool(vehicle.get('connected')),
+            'addresses': sorted(str(a) for a in data.get('addresses') or [])[:20]}
+
+
+def one_each(panels):
+    """One entry per drone computer. With an HM30 on a router the same one answers at 192.168.144.20 and at its address in the
+    router's range: the best way to it stays. A panel that an MK15 passes on is never dropped, it may be a copy of another drone."""
+    best, out = {}, []
+    for panel in panels:
+        own = tuple(panel.get('addresses') or ())
+        if panel['address'] not in own:
+            out.append(panel)
+            continue
+        key = (panel['drone_id'], own)
+        if key not in best or osnet.path_rank(panel['address']) < osnet.path_rank(best[key]['address']):
+            best[key] = panel
+    return sorted([*out, *best.values()], key=lambda p: panels.index(p))
 
 
 def scan(hints=()):

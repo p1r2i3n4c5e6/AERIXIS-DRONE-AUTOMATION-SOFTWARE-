@@ -3,6 +3,7 @@
     windows_setup.py allow                    let this program receive the drones' data
     windows_setup.py remove                   take every rule away again
     windows_setup.py route 192.168.43.1       reach the drone's network through an MK15 hotspot, until Windows restarts
+    windows_setup.py address "Wi-Fi" 192.168.144.30    one more address on an adapter: an HM30 is plugged into its router
     windows_setup.py stop                     close the running ground station of this folder (before an update)
 
 Used by the installer, the uninstaller and the program's own "Allow it" button. Only Python's own library and Windows' own
@@ -75,6 +76,18 @@ def route(gateway):
     return windows_tool('route.exe', f'ADD {net} MASK {mask} {address}')
 
 
+def address(adapter, ip, run=None):
+    """A second address on the drone's network, beside the one from the router. Gone at the next start of Windows."""
+    run = run or (lambda line: windows_tool('netsh.exe', line))
+    if '"' in adapter or ipaddress.ip_address(ip) not in ipaddress.ip_network('/'.join(DRONE_NET)):
+        print('Not an address of the drone network:', ip)
+        return 2
+    # Without this Windows would give up the router's address (and the internet) for the new one.
+    if run(f'interface ipv4 set interface interface="{adapter}" dhcpstaticipcoexistence=enabled store=active'):
+        return 1
+    return run(f'interface ipv4 add address name="{adapter}" address={ip} mask={DRONE_NET[1]} store=active')
+
+
 # ------------------------------------------------------------------------------------ the running program
 def processes(folder):
     """{process id: program} of everything that runs from this folder, without this very process."""
@@ -132,6 +145,12 @@ def main(words):
             return route(words[1])
         except ValueError:
             print('Not an address:', words[1])
+            return 2
+    if words[:1] == ['address'] and len(words) == 3:
+        try:
+            return address(words[1], words[2])
+        except ValueError:
+            print('Not an address:', words[2])
             return 2
     if words[:1] == ['stop']:
         return stop(Path(words[1]) if len(words) > 1 else here.parent)

@@ -25,7 +25,7 @@ CATALOG = [
     dict(id='link', title='Link to the drones', pick='many', ask='How does this computer reach the drones?', choices=[
         dict(id='mk15', name='SIYI MK15 on a router', about='Controllers join your router; AERIXIS Link passes each drone on', brings=['network', 'mk15']),
         dict(id='mk15_usb', name='SIYI MK15 by USB cable', about='The upgrade port of the MK15, one cable per drone', brings=['serial', 'mk15']),
-        dict(id='hm30', name='SIYI HM30 by LAN cable', about='Ground unit on this computer\'s Ethernet port', brings=['network', 'hm30']),
+        dict(id='hm30', name='SIYI HM30 by LAN cable', about='Ground unit on this computer\'s Ethernet port or on a LAN port of your router', brings=['network', 'hm30']),
         dict(id='radio', name='Telemetry radio on USB', about='433 / 915 MHz radio pair (telemetry only, no video)', brings=['serial', 'radio']),
         dict(id='lan', name='Same Wi-Fi or LAN', about='Drone computer directly on this network, bench tests', brings=['network'])]),
     dict(id='onboard', title='Drone computer', pick='one', ask='Which computer flies on the drone?', choices=[
@@ -192,8 +192,8 @@ def detect(networks=None, serial_ports=(), panels=()):
             if d['kind'] == 'mk15':
                 link('mk15', f"MK15 at {d['ip']}")
             elif d['kind'] == 'ground' or (net['kind'] == 'siyi' and d['kind'] in ('air', 'pi')):
-                link('hm30', f"HM30 network on {net['adapter'] or net['device']}")
-            elif d['kind'] == 'pi':
+                link('hm30', f"HM30 network on {net['adapter'] or net['device']}" if net['kind'] == 'siyi' else f"HM30 on the router {net['ssid'] or net['gateway']}")
+            elif d['kind'] in ('pi', 'drone'):
                 link('lan', f"drone computer at {d['ip']}")
             drone = d.get('drone') or {}
             if d['kind'] == 'camera' or any(b['kind'] == 'camera' and b['status'] == 'on' for b in d.get('behind') or []):

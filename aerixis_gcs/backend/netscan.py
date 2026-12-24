@@ -60,6 +60,7 @@ WATCHED_S = 12.0                                              # the page asked f
 MISSING_S = 10.0
 GONE_S = 75.0                                                 # an ordinary device that left the network
 GENTLE = 64                                                   # addresses asked per second in a search that repeats by itself
+ASLEEP = 'Its Wi-Fi answers, the controller itself does not: it sleeps or is starting. Wake its screen and open the AERIXIS Link app.'
 CLASH_S = 600.0                                               # an MK15 answered for the drone computer's address this recently
 
 
@@ -593,9 +594,12 @@ class Scanner:
                 work.update(status='wait', app='', behind=[], hint='Open the AERIXIS Link app on this MK15 and press Start.')
             else:
                 work = dict(device, ms=None)
-                if now - device['seen'] > MISSING_S:
-                    work.update(status='missing', hint='Does not answer: is it switched on and on this Wi-Fi?', behind=[
-                        dict(b, status='unknown', hint='') for b in device['behind']])
+                if now - device['seen'] > MISSING_S or device['status'] == 'missing':
+                    # Its Wi-Fi card answers "who has this address?" also while Android sleeps (a real MK15, 2026-12-24).
+                    asleep = ip in self.probe.neighbours()
+                    work.update(status='wait' if asleep else 'missing', app='', hint=ASLEEP if asleep else
+                                'Does not answer: is it switched on and on this Wi-Fi?',
+                                behind=[dict(b, status='unknown', hint='') for b in device['behind']])
                 return work
             work.update(ms=ms, seen=now, seen_at=round(self.wall()))
             return work

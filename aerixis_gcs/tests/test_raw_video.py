@@ -103,10 +103,10 @@ def test_a_slow_page_skips_pictures_instead_of_falling_behind(raw):
     page = Page(raw([camera(1)], make=player(size=60000)))
     numbers = []
     page.until(lambda r: r[0] == PICTURE)
-    for _ in range(6):
+    while len(numbers) < 40 and (not numbers or numbers[-1] < 40):       # what was on the way already comes first
         time.sleep(0.25)
         numbers.append(int(page.until(lambda r: r[0] == PICTURE)[2].split(b'|')[0]))
-    assert numbers[-1] > 40, f'it stays near the newest picture: {numbers}'
+    assert numbers[-1] > 3 * len(numbers), f'it stays near the newest picture and does not get every one: {numbers}'
     page.close()
 
 

@@ -57,6 +57,25 @@ def devices(scanner):
     return {d['ip']: d for d in scanner.snapshot()['networks'][0]['devices']}
 
 
+def test_a_sleeping_mk15_is_yellow_and_one_that_left_is_red(lab):
+    """A real MK15 on 2026-12-24: its Wi-Fi card still answered, Android did not. The page said "missing" and "seen now" at once."""
+    net, clock, scanner, _ = lab
+
+    def later():
+        for _ in range(4):
+            clock.now += 5; scanner.tick()
+        return devices(scanner)['192.168.1.33']
+    scanner.tick()
+    for part in (net.alive, net.ports, net.panels):
+        part.pop('192.168.1.33')
+    asleep = later()
+    assert asleep['status'] == 'wait' and 'sleeps' in asleep['hint'] and {b['status'] for b in asleep['behind']} == {'unknown'}
+    card = net.macs.pop('192.168.1.33')
+    assert later()['status'] == 'missing'
+    net.macs['192.168.1.33'] = card
+    assert later()['status'] == 'wait'
+
+
 def test_router_then_mk15s_then_what_is_behind(lab):
     net, clock, scanner, found = lab
     scanner.tick()

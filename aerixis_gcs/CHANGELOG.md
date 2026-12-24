@@ -13,6 +13,7 @@ An HM30 on your router now shows under that router with everything behind it, an
 - Fixed: Every part has its name and address. Click an MK15 or HM30 to see its air unit, drone computer, flight controller and camera.
 - Fixed: The camera behind an MK15 shows its own address. It showed none.
 - Fixed: The flight controller is no longer taken for a camera.
+- Fixed: An MK15 that sleeps is yellow and says so. It was shown as missing although it was on the Wi-Fi.
 - Fixed: A drone that answers at two addresses is shown once in Live detection.
 - Fixed: The network search is gentle on the video. It asked 250 addresses in one burst, also over the radio of the HM30.
 - Fixed: The first drone card on Operations is no longer cut off beside the video.

@@ -142,7 +142,7 @@ def test_download_continues_after_a_break_and_is_checked(make, monkeypatch):
 
 
 def test_a_changed_installer_is_deleted(make):
-    net = Net([release('1.5.0')]); net.file = FILE[:-1] + b'?'; u = make(net); u.check(); u.download('1.5.0'); s = finish(u)
+    net = Net([release('1.5.0')]); net.file = FILE[:-1] + bytes([FILE[-1] ^ 1]); u = make(net); u.check(); u.download('1.5.0'); s = finish(u)
     assert s['ready'] is None and 'damaged or was changed' in s['problem'] and not list(u.folder.iterdir())
 
 

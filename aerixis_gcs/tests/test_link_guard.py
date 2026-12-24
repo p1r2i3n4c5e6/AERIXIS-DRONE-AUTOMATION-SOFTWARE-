@@ -4,11 +4,14 @@ import json
 import sys
 import tempfile
 import time
+import types
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'as2_link'))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'backend'))
+import mavlink_bridge  # noqa: E402
 from mavlink_bridge import MavlinkBridge  # noqa: E402
 import socket
 
@@ -142,6 +145,64 @@ class FindDrones(unittest.TestCase):
         self.assertTrue(found[0]['siyi'] and found[0]['wired'])
         self.assertEqual(found[0]['via_device'], 'enx0')
         self.assertIn('HM30', found[0]['via_label'])
+
+
+class LongTexts(unittest.TestCase):
+    """Texts over 50 letters come in parts, and every drone numbers them from 1."""
+
+    def setUp(self):
+        self.b = MavlinkBridge('127.0.0.1', 0, '127.0.0.1', 0, 47.0, 8.0, 488.0, diagnostics_port=0)
+        self.addCleanup(self.b.close)
+
+    def part(self, system, number, index, text, severity=6):
+        from pymavlink.dialects.v20 import common as mavlink
+        enc = mavlink.MAVLink(None, srcSystem=system, srcComponent=190)
+        raw = enc.statustext_encode(severity, text.encode(), number, index).pack(enc)
+        self.b._deliver(mavlink.MAVLink(None).parse_buffer(raw))
+
+    def states(self):
+        return {k: (v['state'], v['action']) for k, v in self.b.state_snapshot()['guardian'].items()}
+
+    def test_two_drones_with_the_same_number(self):
+        one = 'LINK|GUARDIAN|UP|MONITORING action=HOLD since=0000000000000001 x=1'
+        two = 'LINK|GUARDIAN|UP|COMMANDING action=RTL_ since=0000000000000002 x=2'
+        self.part(1, 7, 0, one[:50]); self.part(2, 7, 0, two[:50]); self.part(1, 7, 1, one[50:]); self.part(2, 7, 1, two[50:])
+        self.assertEqual(self.states(), {'1': ('MONITORING', 'HOLD'), '2': ('COMMANDING', 'RTL_')})
+        self.assertEqual(self.b.text_chunks, {})
+
+    def test_a_lost_part_is_not_filled_with_an_old_one(self):
+        a, b = 'A' * 50 + 'a' * 50 + 'end', 'B' * 50 + 'b' * 50 + 'END'
+        self.part(1, 3, 0, a[:50]); self.part(1, 3, 1, a[50:100])      # its last part is lost
+        now = time.monotonic()
+        with mock.patch.object(mavlink_bridge.time, 'monotonic', lambda: now + 6):
+            self.part(1, 3, 1, b[50:100], 3); self.part(1, 3, 2, b[100:], 3)      # number 3 again, first part lost
+        said = [l['message'] for l in self.b.state_snapshot()['logs']]
+        self.assertIn(' … ' + 'b' * 50 + ' … END', said)
+        self.assertFalse([t for t in said if 'A' in t and 'B' in t or 'A' * 50 in t])
+        self.part(1, 4, 1, 'rest of an ordinary text')
+        self.assertNotIn('rest of an ordinary text', ' '.join(l['message'] for l in self.b.state_snapshot()['logs']))
+
+    def test_one_bad_message_does_not_end_the_link(self):
+        with mock.patch.object(self.b, '_handle_status_text', side_effect=KeyError('boom')):
+            self.part(1, 0, 0, 'hello')
+        self.part(1, 0, 0, 'still here')
+        said = [l['message'] for l in self.b.state_snapshot()['logs']]
+        self.assertTrue([t for t in said if 'STATUSTEXT from system 1 was not understood' in t])
+        self.assertIn('still here', said)
+
+
+class NobodyChosen(unittest.TestCase):
+    def test_an_empty_choice_is_not_everybody(self):
+        import server
+        fleet = types.SimpleNamespace(profiles={'drone0': {}, 'drone1': {}})
+        self.assertEqual(server.chosen_drones({}, fleet), ['drone0', 'drone1'])
+        self.assertEqual(server.chosen_drones(dict(drone_ids='all'), fleet), ['drone0', 'drone1'])
+        self.assertEqual(server.chosen_drones(dict(drone_ids=['drone1', 'drone1']), fleet), ['drone1'])
+        for wrong in ([], {}, 'drone1', 0):
+            with self.assertRaises(ValueError):
+                server.chosen_drones(dict(drone_ids=wrong), fleet)
+        with self.assertRaises(ValueError):
+            server.chosen_drones({}, types.SimpleNamespace(profiles={}))
 
 
 class FollowDrone(unittest.TestCase):

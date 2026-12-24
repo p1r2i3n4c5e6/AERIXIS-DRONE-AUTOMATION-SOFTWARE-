@@ -76,8 +76,11 @@ def _num(value):
 
 
 class DroneRecord:
+    CLOCK_OFF_S = 5.0         # below this it is only the age of the status
+
     def __init__(self, folder, drone_id, label):
         self.drone_id, self.label = drone_id, label
+        self.shift = 0.0      # add this to the drone's times: its clock can be minutes or days off (no battery for it on a Pi)
         self.folder = folder / drone_id
         self.folder.mkdir(parents=True, exist_ok=True)
         self.mission_id = None
@@ -106,14 +109,27 @@ class DroneRecord:
             except OSError:
                 pass
 
-    def update(self, data, now):
+    def here(self, value):
+        """A time of the drone's clock on this computer's clock."""
+        value = _num(value)
+        return value + self.shift if value else None
+
+    def in_our_time(self, record, *names):
+        return dict(record, **{n: self.here(record[n]) for n in names if _num(record.get(n))}) if self.shift else record
+
+    def update(self, data, now, age=0.0):
+        drone_clock = _num(data.get('server_time'))
+        if drone_clock is not None:
+            shift = now - (age or 0.0) - drone_clock
+            if abs(shift - self.shift) > self.CLOCK_OFF_S:
+                self.shift = shift if abs(shift) > self.CLOCK_OFF_S else 0.0
         execution = data.get('execution') or {}
         if execution.get('mission_id'):
             self.mission_id = execution['mission_id']
             self.execution = execution
-            self.started_at = _num(execution.get('started_at')) or self.started_at
+            self.started_at = self.here(execution.get('started_at')) or self.started_at
             if execution.get('state') in TERMINAL:
-                self.finished_at = _num(execution.get('finished_at')) or self.finished_at or now
+                self.finished_at = self.here(execution.get('finished_at')) or self.finished_at or now
             else:
                 self.finished_at = None
         ros = data.get('ros') or {}
@@ -121,7 +137,9 @@ class DroneRecord:
         for tag in rescue.get('geotags') or []:
             key = tag.get('id') or '%s:%s' % (tag.get('latitude'), tag.get('longitude'))
             if key not in self.geotags:
-                self.geotags[key] = tag
+                self.geotags[key] = self.in_our_time(tag, 'wall_time', 'stamp')
+                # On the disk at once: where people are must not be lost when this computer stops before the mission ends.
+                (self.folder / 'geotags.json').write_text(json.dumps(list(self.geotags.values()), indent=2))
         payload = (ros.get('links') or {}).get('payload')
         if isinstance(payload, dict) and payload:
             self.payload = payload
@@ -138,7 +156,8 @@ class DroneRecord:
         for delivery in rescue.get('deliveries') or []:
             if isinstance(delivery, dict):
                 key = json.dumps([delivery.get('t'), delivery.get('package'), delivery.get('tag'), delivery.get('own_tag')])
-                self.deliveries.setdefault(key, delivery)
+                if key not in self.deliveries:
+                    self.deliveries[key] = self.in_our_time(delivery, 't')
         operation = rescue.get('active_operation') or ''
         event = (execution.get('state'), operation)
         if event != self.last_event:
@@ -228,7 +247,10 @@ class MissionArchive:
                     record.mission_name = (record.staged or {}).get('label') or ''
                     cur['drones'][drone_id] = record
                 if drone_id in cur['drones'] and d.get('data'):
-                    cur['drones'][drone_id].update(d['data'], now)
+                    try:
+                        cur['drones'][drone_id].update(d['data'], now, _num(d.get('age_s')))
+                    except (AttributeError, KeyError, TypeError, ValueError) as exc:      # this drone's words must not stop the others' records
+                        print(f'mission archive: status of {drone_id} not understood: {exc!r}', flush=True)
             if active:
                 cur['idle_since'] = None
                 return None
@@ -256,7 +278,7 @@ class MissionArchive:
         end = max(ends) if ends else now
         return start, end
 
-    def _close(self, now):
+    def _close(self, now, copy=True):
         cur, self.current = self.current, None
         start, end = self._times(cur, now)
         drones = []
@@ -264,23 +286,10 @@ class MissionArchive:
             record.close_files()
             summary = record.summary(now)
             drones.append(summary)
-            (record.folder / 'status.json').write_text(json.dumps(dict(summary, execution=record.execution,
-                                                                       payload=record.payload, served=record.served), indent=2))
-            tags = list(record.geotags.values())
-            (record.folder / 'geotags.json').write_text(json.dumps(tags, indent=2))
-            with open(record.folder / 'geotags.csv', 'w', newline='') as f:
-                w = csv.writer(f)
-                w.writerow(['id', 'label', 'latitude', 'longitude', 'altitude_msl', 'x_m', 'y_m', 'sigma_m', 'time'])
-                for t in tags:
-                    local = t.get('local') or [None, None]
-                    w.writerow([t.get('id'), t.get('label'), t.get('latitude'), t.get('longitude'), t.get('altitude_msl'),
-                                local[0], local[1], t.get('sigma_m'), clock(t.get('wall_time') or t.get('stamp'))])
-            if record.staged:
-                if record.staged.get('xml'):
-                    (record.folder / 'tree.xml').write_text(record.staged['xml'])
-                for key, name in (('route_bundle', 'route_bundle.json'), ('operator_payload', 'payload_load.json')):
-                    if record.staged.get(key):
-                        (record.folder / name).write_text(json.dumps(record.staged[key], indent=2))
+            try:
+                self._drone_files(record, summary)
+            except (OSError, AttributeError, KeyError, TypeError, ValueError) as exc:      # the others and the summary are still written
+                summary['files_error'] = str(exc)
         people = self._fleet_files(cur)
         summary = dict(mission=cur['number'], mode=FOLDERS[cur['sim']], folder=str(cur['folder']),
                        started_at=start, finished_at=end, started=clock(start), finished=clock(end),
@@ -291,10 +300,38 @@ class MissionArchive:
                        'full onboard logs stay on each aircraft (mission folder on the Pi)')
         (cur['folder'] / 'summary.json').write_text(json.dumps(summary, indent=2))
         (cur['folder'] / 'summary.txt').write_text(self._text(summary))
-        if cur['sim']:
+        if cur['sim'] and copy:
             self.copying += 1
             threading.Thread(target=self._copy_sim, args=(cur, start, end), daemon=True).start()
         return summary
+
+    def close(self):
+        """The ground station ends: a mission that runs, or ended less than CLOSE_AFTER_S ago, gets its summary now."""
+        with self.lock:
+            try:
+                return self._close(time.time(), copy=False) if self.current else None
+            except Exception as exc:
+                print(f'mission archive: the last mission was not closed: {exc!r}', flush=True)
+
+    @staticmethod
+    def _drone_files(record, summary):
+        (record.folder / 'status.json').write_text(json.dumps(dict(summary, execution=record.execution,
+                                                                   payload=record.payload, served=record.served), indent=2))
+        tags = list(record.geotags.values())
+        (record.folder / 'geotags.json').write_text(json.dumps(tags, indent=2))
+        with open(record.folder / 'geotags.csv', 'w', newline='') as f:
+            w = csv.writer(f)
+            w.writerow(['id', 'label', 'latitude', 'longitude', 'altitude_msl', 'x_m', 'y_m', 'sigma_m', 'time'])
+            for t in tags:
+                local = t.get('local') or [None, None]
+                w.writerow([t.get('id'), t.get('label'), t.get('latitude'), t.get('longitude'), t.get('altitude_msl'),
+                            local[0], local[1], t.get('sigma_m'), clock(t.get('wall_time') or t.get('stamp'))])
+        if record.staged:
+            if record.staged.get('xml'):
+                (record.folder / 'tree.xml').write_text(record.staged['xml'])
+            for key, name in (('route_bundle', 'route_bundle.json'), ('operator_payload', 'payload_load.json')):
+                if record.staged.get(key):
+                    (record.folder / name).write_text(json.dumps(record.staged[key], indent=2))
 
     def fleet_rows(self):
         """The running mission's fleet board (every person: tagged by, package dropped by)."""

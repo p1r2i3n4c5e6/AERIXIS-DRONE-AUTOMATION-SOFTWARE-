@@ -5,6 +5,23 @@ Start a line with New, Better, Fixed or Security. The first sentence is the titl
 Write "Tested:" (what was really tried) and, if everybody should update soon, "Important: yes".
 Test versions show the part "Next" or the part of the version they lead to, plus the messages of the new commits.
 
+## 1.5.4 (2026-12-24) Faults found in a full check of the program
+
+Every part of the ground station was read and checked for faults that show only on a bad day. These were found and repaired.
+
+- Fixed: The program starts also when its list of drones is damaged. After a power cut at the wrong moment it did not start any more. Now it starts with what can be read, tells you so, and keeps the damaged file.
+- Fixed: The mission record is complete when you close the program right after landing. Summary, map and list of people were missing.
+- Fixed: Every person found is written to the disk at once. Before, the list was written when the mission ended.
+- Fixed: Messages of several drones are not mixed up any more. One drone could be shown with the safety state of another.
+- Fixed: An emergency command says at once when no link is open. After a change from network to radio and a pulled cable it was reported as sent.
+- Fixed: Speed, height and avoidance changes need a chosen drone. With none chosen they went to every drone.
+- Fixed: The mission time is right when the clock of the drone is wrong. A drone without internet can be days behind.
+- Fixed: One strange message does not end the link of a second drone any more.
+- Fixed: On Windows, frames between drones are passed on also after one drone was switched off.
+- Better: The installation guide explains the message "Smart App Control blocked an app".
+
+Tested: 314 automatic tests on Linux with simulated radios and drones. Not yet with a real drone.
+
 ## 1.5.3 (2026-12-24) Bug fix: name of network and camera
 
 An HM30 on your router now shows under that router with everything behind it, and all A8 cameras play side by side.

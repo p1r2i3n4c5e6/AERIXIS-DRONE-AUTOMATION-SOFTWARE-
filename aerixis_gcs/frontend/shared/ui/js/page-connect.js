@@ -310,6 +310,7 @@ export const page = {
     // changes the server's mode; a page that loads adopts the server's mode (see update()), so an old
     // tab can never close the field radio link.
     if (!silent) api('/api/fleet/use', { mode }).then(r => {
+      if (r.note && r.changed) toast('Aircraft list damaged', r.note, 'bad', 20000);
       if (quiet) return;
       if (r.changed) toast(mode === 'sim' ? 'Simulation aircraft' : 'Field aircraft', `Using the ${mode === 'sim' ? 'simulation' : 'field'} aircraft list.`);
       if (r.link_closed) toast('Link closed', `${mode === 'sim' ? 'Simulation' : 'Field'} mode closed the ${r.link_closed}.`, 'warn', 8000);

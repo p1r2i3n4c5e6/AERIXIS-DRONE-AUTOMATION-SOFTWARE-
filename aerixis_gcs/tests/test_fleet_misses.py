@@ -63,6 +63,48 @@ class FleetMisses(unittest.TestCase):
         self.assertEqual(self.run_polls([True, None, None, True, None, None])[-1], 'CONNECTED')
 
 
+class DamagedList(unittest.TestCase):
+    """A list cut by a power failure kept the ground station from starting (2026-12-24)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.folder = Path(self.tmp.name)
+        self.good = {'drone0': dict(drone_id='drone0', label='1', endpoint='mavlink://1', token='t' * 40, transport='mavlink', system_id=1)}
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_it_starts_and_keeps_the_damaged_file(self):
+        whole = json.dumps(self.good)
+        for n, text in enumerate(('', whole[:30], '[]', 'null', '\x00' * 50)):
+            path = self.folder / str(n) / 'fleet.json'
+            path.parent.mkdir()
+            path.write_text(text)
+            fleet = QuietFleet(path)
+            self.assertEqual((fleet.profiles, json.loads(path.read_text())), ({}, {}), text)
+            self.assertIn('damaged', fleet.note)
+            self.assertEqual(next(path.parent.glob('fleet_damaged_*.json')).read_text(), text)
+            self.assertEqual(QuietFleet(path).note, '')
+        path = self.folder / 'fleet.json'
+        path.write_text(json.dumps(dict(self.good, drone1='?')))
+        fleet = QuietFleet(path)
+        self.assertEqual(fleet.profiles, self.good)      # what can be read stays
+        self.assertIn('1 aircraft', fleet.note)
+        self.assertEqual(json.loads(path.read_text()), self.good)
+
+    def test_the_real_drones_never_get_into_the_simulation_list(self):
+        real, sim = self.folder / 'fleet.json', self.folder / 'fleet_sim.json'
+        real.write_text(json.dumps(self.good))
+        sim.write_text('{"drone')
+        fleet = QuietFleet(real, radio=object())
+        self.assertIn('note', fleet.use(sim))
+        self.assertEqual((fleet.path, fleet.profiles), (sim, {}))
+        fleet.configure(dict(drone_id='drone5', transport='mavlink', system_id=5, token='s' * 40))
+        self.assertEqual(list(json.loads(sim.read_text())), ['drone5'])
+        self.assertEqual(fleet.use(real), dict(ok=True, changed=True, list='fleet.json'))
+        self.assertEqual((fleet.profiles, json.loads(real.read_text())), (self.good, self.good))
+
+
 class RecordingRadio:
     def __init__(self):
         self.paths = []

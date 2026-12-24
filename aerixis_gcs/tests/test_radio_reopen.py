@@ -2,11 +2,13 @@
 reopens the radio by itself when it is back; a link closed by the operator stays closed."""
 import os
 import pty
+import socket
 import sys
 import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'as2_link'))
 from mavlink_bridge import MavlinkBridge  # noqa: E402
@@ -104,6 +106,30 @@ class RadioReopenTests(unittest.TestCase):
             time.sleep(0.3)
         self.assertTrue(wait(lambda: self.bridge.state_snapshot()['connected']), 'no heartbeat after reconnects')
         radio.unplug()
+
+    def test_one_main_link_at_a_time(self):
+        # After a change from network to radio the old socket stayed: with the radio unplugged an emergency command was "sent" to nobody.
+        radio = FakeRadio(self.path)
+        self.assertTrue(self.bridge.any_link_open())
+        self.bridge.connect({'type': 'serial', 'port': self.path, 'baud': 57600})
+        self.assertIsNone(self.bridge.socket)
+        radio.send(heartbeat())
+        self.assertTrue(wait(lambda: self.bridge.state_snapshot()['connected']))
+        radio.unplug()
+        self.assertTrue(wait(lambda: not self.bridge.any_link_open()))
+        with self.assertRaises(ValueError):
+            self.bridge.emergency([1], 'RTL')
+        radio = FakeRadio(self.path)
+        self.assertTrue(wait(self.bridge.any_link_open))
+        port = self.bridge.serial_conn
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+            probe.bind(('127.0.0.1', 0)); free = probe.getsockname()[1]
+        with mock.patch.object(self.bridge, '_own_addresses', return_value=set()):
+            self.bridge.connect({'type': 'udp', 'host': '192.0.2.1', 'port': 14550, 'listen_port': free})
+        self.assertFalse(port.is_open)      # the radio's port is free for other programs again
+        self.assertIsNone(self.bridge.serial_conn)
+        time.sleep(1.3)
+        self.assertIsNone(self.bridge.serial_conn, 'the link loop took the radio back')
 
     def test_operator_close_stays_closed(self):
         radio = FakeRadio(self.path)

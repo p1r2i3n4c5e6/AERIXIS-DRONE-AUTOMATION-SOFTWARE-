@@ -42,6 +42,33 @@ class MeshRelayTests(unittest.TestCase):
         for s in (self.a, self.b, self.c):
             s.close()
 
+    def test_a_closed_port_does_not_end_the_relay(self):
+        # Windows reports "nobody listens there" for a frame sent earlier at the next receive: the relay stopped for good.
+        real = self.relay.sock
+        class Windows:
+            left = 3
+            def recvfrom(self, size):
+                if self.left:
+                    self.left -= 1
+                    raise ConnectionResetError(10054, 'connection reset')
+                return real.recvfrom(size)
+            def __getattr__(self, name):
+                return getattr(real, name)
+        self.relay.sock = Windows()
+        for s in (self.a, self.b, self.a, self.b):
+            s.sendto(b'hello', self.addr)
+            time.sleep(0.05)
+        self.assertTrue(self.relay.running and self.relay.thread.is_alive(), self.relay.error)
+        self.assertEqual(self.relay.sock.left, 0)
+        self.assertTrue(drain(self.a))
+
+    def test_the_member_list_does_not_grow_for_ever(self):
+        with self.relay.lock:
+            self.relay.members = {('10.0.0.1', n): dict(last=time.monotonic() - 1000, rx=0, tx=0, first=0) for n in range(64)}
+        self.a.sendto(b'hello', self.addr)
+        time.sleep(0.2)
+        self.assertEqual([m['address'] for m in self.relay.status()['members']], ['127.0.0.1:%d' % self.a.getsockname()[1]])
+
     def test_frames_reach_every_other_drone_but_not_the_sender(self):
         for s in (self.a, self.b, self.c):         # each drone announces itself with its first frame
             s.sendto(b'hello', self.addr)

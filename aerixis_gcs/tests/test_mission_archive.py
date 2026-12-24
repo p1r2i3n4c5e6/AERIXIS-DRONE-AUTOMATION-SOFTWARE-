@@ -103,6 +103,49 @@ class ArchiveTests(unittest.TestCase):
         self.assertTrue((out / 'm1.events.jsonl.gz').is_file())
         self.assertEqual((out / 'drone0_onboard.log').read_text(), '[x] [INFO] [1000.5] [in]\nno stamp follows\n')
 
+    def test_closed_right_after_landing_keeps_the_record(self):
+        # The ground station was closed inside CLOSE_AFTER_S: summary, map and geotag table were never written (2026-12-24).
+        row = dict(drone_id='drone0', label='1', data=status(True, tags=(1,)))
+        self.archive.tick([row], False, now=1001.0)
+        folder = self.archive.current['folder']
+        self.assertEqual(len(json.loads((folder / 'drone0' / 'geotags.json').read_text())), 1)      # on the disk at once, not at the end
+        self.archive.tick([dict(row, data=status(False, 'SUCCESS', end=1600.0, tags=(1,)))], False, now=1601.0)
+        summary = self.archive.close()
+        self.assertIsNone(self.archive.current)
+        self.assertEqual((summary['mission_time'], summary['geotags'], summary['drones'][0]['result']), ('10:00', 1, 'SUCCESS'))
+        for name in ('summary.json', 'summary.txt', 'geotags.csv', 'geotags.kml', 'drone0/status.json', 'drone0/geotags.csv'):
+            self.assertGreater((folder / name).stat().st_size, 10, name)
+        self.assertIsNone(self.archive.close())
+
+    def test_a_drone_with_a_wrong_clock(self):
+        # A Pi without a clock battery starts days behind: the mission time was days too long.
+        behind = 3 * 86400.0
+        def row(active, now, **more):
+            data = status(active, 'RUNNING' if active else 'SUCCESS', start=1000.0 - behind, end=None if active else 1600.0 - behind, tags=(1,))
+            data['server_time'] = now - behind - .4
+            data['ros']['rescue']['data']['geotags'][0]['wall_time'] = 1200.0 - behind
+            return [dict(drone_id='drone0', label='1', age_s=.4, data=data)]
+        self.archive.tick(row(True, 1300.0), False, now=1300.0)
+        self.assertEqual(self.archive.status(now=1300.0)['elapsed'], '5:00')
+        self.archive.tick(row(False, 1601.0), False, now=1601.0)
+        summary = self.archive.tick(row(False, 1640.0), False, now=1640.0)
+        self.assertEqual((summary['mission_time'], summary['started_at']), ('10:00', 1000.0))
+        self.assertEqual(json.loads((Path(summary['folder']) / 'drone0' / 'geotags.json').read_text())[0]['wall_time'], 1200.0)
+
+    def test_the_age_of_a_status_is_no_wrong_clock(self):
+        row = dict(drone_id='drone0', label='1', age_s=2.0, data=dict(status(True), server_time=1297.0))
+        self.archive.tick([row], False, now=1300.0)
+        self.assertEqual(self.archive.status(now=1300.0)['started_at'], 1000.0)
+
+    def test_one_drones_strange_words_do_not_stop_the_others(self):
+        strange = status(True)
+        strange['ros']['rescue']['data']['geotags'] = ['no tag']
+        rows = [dict(drone_id='drone0', label='1', data=strange), dict(drone_id='drone1', label='2', data=status(True, mission='m2', tags=(1, 2)))]
+        for t in (1001.0, 1002.0):
+            self.archive.tick(rows, False, now=t)
+        summary = self.archive.close()
+        self.assertEqual([d['geotags'] for d in summary['drones']], [0, 2])
+
     def test_duration_text(self):
         self.assertEqual(duration_text(65), '1:05')
         self.assertEqual(duration_text(3725), '1:02:05')

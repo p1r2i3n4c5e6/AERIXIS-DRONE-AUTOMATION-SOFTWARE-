@@ -90,13 +90,13 @@ def start_sim_auto_stop(fleet, period_s=2.0):
     def loop():
         while True:
             time.sleep(period_s)
-            try:
-                sim_mode = Path(fleet.path).name == 'fleet_sim.json'
-                drones = fleet.snapshot()['drones']
-                archive.tick(drones, sim_mode)
-                sim.auto_stop_tick(drones if sim_mode else [], sim_mode)
-            except Exception as exc:   # never let the watcher die silently
-                print(f'mission archive / sim auto-stop check failed: {exc}', flush=True)
+            sim_mode = Path(fleet.path).name == 'fleet_sim.json'
+            for name, check in (('mission archive', lambda: archive.tick(fleet.snapshot()['drones'], sim_mode)),
+                                ('sim auto-stop', lambda: sim.auto_stop_tick(fleet.snapshot()['drones'] if sim_mode else [], sim_mode))):
+                try:
+                    check()
+                except Exception as exc:   # never let the watcher die silently
+                    print(f'{name} check failed: {exc!r}', flush=True)
     threading.Thread(target=loop, name='sim-auto-stop', daemon=True).start()
 FLEET_CONFIG = str(components.CONFIG_DIR / 'fleet.json')
 
@@ -126,6 +126,15 @@ def reopen_field_link(bridge):
     except Exception as exc:
         print(f'Last field link not reopened ({exc}); press Open link on the Connect page.')
         return None
+
+
+def chosen_drones(request, fleet):
+    """The drones a request is for. No list means every drone; an empty list is a mistake, it meant every drone too (2026-12-24)."""
+    wanted = request.get('drone_ids')
+    wanted = list(fleet.profiles) if wanted is None or wanted == 'all' else wanted
+    if not isinstance(wanted, list) or not wanted:
+        raise ValueError('Choose at least one drone')
+    return list(dict.fromkeys(map(str, wanted)))
 
 
 def connect_found(bridge, fleet, entry, label=None):
@@ -445,6 +454,8 @@ def make_handler(bridge, fleet=None, missions=None, trees=None, office=None):
                     base = Path(FLEET_CONFIG).parent
                     result = fleet.use(base / ('fleet_sim.json' if mode == 'sim' else Path(FLEET_CONFIG).name))
                     result['link_closed'] = bridge.set_mode(mode)
+                    if result.get('note'):
+                        bridge._append_log('ERROR', result['note'])
                     self._json(result)
                     return
                 if self.path.startswith('/api/pairing/'):
@@ -527,7 +538,7 @@ def make_handler(bridge, fleet=None, missions=None, trees=None, office=None):
                     enabled = request.get('enabled')
                     if not isinstance(enabled, bool):
                         raise ValueError('enabled must be true or false')
-                    wanted = request.get('drone_ids') or list(fleet.profiles)
+                    wanted = chosen_drones(request, fleet)
                     results = {}
                     for drone_id in wanted:
                         try:
@@ -554,7 +565,7 @@ def make_handler(bridge, fleet=None, missions=None, trees=None, office=None):
                         v = body.get(k)
                         if v is not None and (isinstance(v, bool) or not isinstance(v, (int, float)) or not low <= v <= high):
                             raise ValueError(f'{k} must be {low:g}-{high:g} or null')
-                    wanted = request.get('drone_ids') or list(fleet.profiles)
+                    wanted = chosen_drones(request, fleet)
 
                     def send(drone_id):
                         error = ''
@@ -566,7 +577,7 @@ def make_handler(bridge, fleet=None, missions=None, trees=None, office=None):
                                 if 'must be' in error or 'Add and connect' in error:
                                     break
                         return drone_id, {'error': error}
-                    with ThreadPoolExecutor(max_workers=max(1, len(wanted))) as pool:
+                    with ThreadPoolExecutor(max_workers=min(32, len(wanted))) as pool:
                         results = dict(pool.map(send, wanted))
                     ok = {k: v for k, v in results.items() if 'error' not in v}
                     text = ', '.join(f'{k} ' + ('ok' if k in ok else v['error'][:60]) for k, v in results.items())
@@ -720,6 +731,8 @@ def main():
     global FLEET_CONFIG
     FLEET_CONFIG = args.fleet_config      # field list; the simulation list sits next to it (fleet_sim.json)
     fleet = Fleet(args.fleet_config, bridge.fleet_radio)
+    if fleet.note:
+        bridge._append_log('ERROR', fleet.note)
     bridge.on_link_back = lambda system_id: fleet.kick()   # link back after a drop: ask at once
     def follow(host, port):   # the link followed the drone's heartbeats: remember it, ask the drone at once
         save_field_link(dict(type='udp', host=host, port=port, listen_port=(bridge.state.get('connection') or {}).get('listen_port') or 14551))
@@ -755,6 +768,7 @@ def main():
     finally:
         signal.signal(signal.SIGTERM, signal.SIG_IGN); signal.signal(signal.SIGINT, signal.SIG_IGN)      # asked twice: still tidy
         field_camera.close()                 # it tried again every 2 s for ever, a second viewer on the radio link (2026-12-24)
+        archive.close()                      # closed right after landing: the mission's summary and map were never written (2026-12-24)
         office.close()
         planner_ai.stop()
         fleet.close()

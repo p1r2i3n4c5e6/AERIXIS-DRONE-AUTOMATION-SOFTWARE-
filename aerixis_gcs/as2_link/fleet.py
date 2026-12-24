@@ -74,6 +74,23 @@ def status_path(previous):
     return '/api/status?'+urllib.parse.urlencode(query)
 
 
+def read_list(path):
+    """(aircraft, note). A damaged list, for example after a power cut while it was written, is put aside and what can be read of
+    it is used: it kept the whole ground station from starting (2026-12-24)."""
+    path=Path(path)
+    if not path.exists():return {},''
+    good={}
+    try:
+        data=json.loads(path.read_text())
+        good={k:p for k,p in data.items() if isinstance(p,dict) and all(isinstance(p.get(w),str) for w in ('label','endpoint','token'))}
+        if len(good)==len(data):return good,''
+    except (ValueError,AttributeError):pass
+    aside=path.with_name(f'{path.stem}_damaged_{int(time.time())}.json')
+    os.replace(path,aside)
+    return good,(f'The saved aircraft list was damaged: {len(good)} aircraft could be read. Add missing ones again on the Connect page. '
+                 f'The damaged file was kept as {aside.name}.')
+
+
 class Fleet:
     MISSES_BEFORE_ERROR=3   # status polls missed in a row before an aircraft shows ERROR (and is backed off)
     # A status younger than this counts as fresh. Was 6 s: on the radio one lost poll (2.5-9 s) already made it
@@ -89,9 +106,9 @@ class Fleet:
         self.states={}
         self.stop=threading.Event()
         self.polling=set()   # aircraft with a status request under way
-        if self.path.exists():
-            self.profiles=json.loads(self.path.read_text())
-        self.pool=ThreadPoolExecutor(max_workers=8)
+        self.profiles,self.note=read_list(self.path)
+        if self.note:self._save()
+        self.pool=ThreadPoolExecutor(max_workers=32)      # silent aircraft on links of their own must not use up all threads
         self.thread=threading.Thread(target=self._poll,daemon=True)
         self.thread.start()
 
@@ -99,7 +116,7 @@ class Fleet:
         self.path.parent.mkdir(parents=True,exist_ok=True,mode=0o700)
         temp=self.path.with_suffix('.tmp')
         with open(temp,'w') as stream:
-            os.chmod(temp,0o600);json.dump(self.profiles,stream)
+            os.chmod(temp,0o600);json.dump(self.profiles,stream);stream.flush();os.fsync(stream.fileno())
         os.replace(temp,self.path)
 
     def configure(self,data):
@@ -258,10 +275,12 @@ class Fleet:
             if path==self.path:return {'ok':True,'changed':False,'list':path.name}
             if any((s.get('data') or {}).get('active') for s in self.states.values()):
                 raise ValueError('An aircraft is executing a mission: switch after it has finished')
-            self.path=path
-            self.profiles=json.loads(path.read_text()) if path.exists() else {}
-            self.states={}
-        return {'ok':True,'changed':True,'list':path.name}
+            # Read first: a damaged list left the old aircraft in memory with the new file's name, and the next change wrote the
+            # real drones into the simulation list (2026-12-24).
+            profiles,self.note=read_list(path)
+            self.path,self.profiles,self.states=path,profiles,{}
+            if self.note:self._save()
+        return {'ok':True,'changed':True,'list':path.name,**({'note':self.note} if self.note else {})}
 
     def remove(self,drone_id):
         with self.lock:

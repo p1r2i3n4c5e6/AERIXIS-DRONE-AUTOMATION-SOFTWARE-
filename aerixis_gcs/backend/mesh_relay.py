@@ -23,6 +23,7 @@ import osnet
 DEFAULT_PORT = 24900
 MEMBER_TTL_S = 10.0
 MAX_DATAGRAM = 1400
+MAX_MEMBERS = 64
 
 
 class MeshRelay:
@@ -77,17 +78,22 @@ class MeshRelay:
         while self.running:
             try:
                 data, sender = self.sock.recvfrom(65535)
-            except socket.timeout:
+            except (socket.timeout, ConnectionResetError):      # reset: Windows tells here that an earlier frame met a closed port
                 continue
             except OSError:
                 if self.running:
                     self.error = 'Relay socket closed'
                 break
-            now = time.time()
+            now = time.monotonic()
             if len(data) > MAX_DATAGRAM:
                 self.dropped += 1
                 continue
             with self.lock:
+                if sender not in self.members and len(self.members) >= MAX_MEMBERS:
+                    self.members = {a: m for a, m in self.members.items() if now - m['last'] <= MEMBER_TTL_S}
+                    if len(self.members) >= MAX_MEMBERS:
+                        self.dropped += 1
+                        continue
                 m = self.members.setdefault(sender, dict(last=now, rx=0, tx=0, first=now))
                 m['last'] = now
                 m['rx'] += 1
@@ -104,7 +110,7 @@ class MeshRelay:
                         self.members[target]['tx'] += 1
 
     def status(self):
-        now = time.time()
+        now = time.monotonic()
         with self.lock:
             members = [dict(address='%s:%d' % a, age_s=round(now - m['last'], 1), rx=m['rx'], tx=m['tx'],
                             live=now - m['last'] <= MEMBER_TTL_S)

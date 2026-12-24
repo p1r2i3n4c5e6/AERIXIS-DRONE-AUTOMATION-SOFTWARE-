@@ -271,6 +271,14 @@ class MavlinkBridge:
             self.udp_peers = {}       # a new link: learn the drones' addresses again
             self.forget_link(None)
             self.conn_type = 'udp'
+            # One main link at a time (2026-12-24): the radio's port stayed open and taken, also for QGroundControl.
+            self.serial_wanted = False
+            conn, self.serial_conn = self.serial_conn, None
+            if conn is not None:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
             with self.state_lock:
                 self.state['connection'] = {
                     'type': 'udp',
@@ -297,6 +305,11 @@ class MavlinkBridge:
             self.fleet_radio.frame_gap = 0.1      # paced on a radio (2026-11-18: 25 frames/s overflowed it)
             self.serial_wanted = True
             self.conn_type = 'serial'
+            # One main link at a time (2026-12-24): with the old network socket still there, any_link_open() said yes after the radio
+            # was unplugged, and an emergency command was "sent" to nobody instead of refused at once.
+            old, self.socket = self.socket, None
+            if old is not None:
+                old.close()
             self.serial_port = port
             self.serial_baud = baud
             with self.state_lock:
@@ -556,13 +569,14 @@ class MavlinkBridge:
         # Strictly ignore non-drone external logs (e.g. robot arm / CNC machine)
         if any(ign in msg_lower for ign in ('cnc_', 'nextup_', 'arm_controller', 'adjustor', 'move_group', 'robot_state', 'joint_state')):
             return
-        if self.state['logs'] and self.state['logs'][-1]['message'] == msg_str:
-            return
-        entry = {'time': datetime.now().astimezone().strftime('%H:%M:%S'), 'severity': severity, 'message': msg_str}
-        if drone is not None:
-            entry['drone'] = drone
-        self.state['logs'].append(entry)
-        self.state['logs'] = self.state['logs'][-100:]
+        with self.state_lock:      # several threads write here: a line could get lost
+            if self.state['logs'] and self.state['logs'][-1]['message'] == msg_str:
+                return
+            entry = {'time': datetime.now().astimezone().strftime('%H:%M:%S'), 'severity': severity, 'message': msg_str}
+            if drone is not None:
+                entry['drone'] = drone
+            self.state['logs'].append(entry)
+            self.state['logs'] = self.state['logs'][-100:]
 
     def _handle_external_log(self, packet):
         try:
@@ -573,6 +587,8 @@ class MavlinkBridge:
             return
         with self.state_lock:
             self._append_log(severity, f'{source}: {message}')
+
+    TEXT_PARTS_S = 5.0
 
     @staticmethod
     def _message_text(message):
@@ -586,12 +602,21 @@ class MavlinkBridge:
         text_id = int(getattr(message, 'id', 0))
         chunk_sequence = int(getattr(message, 'chunk_seq', 0))
         if text_id:
-            chunks = self.text_chunks.setdefault(text_id, {})
-            chunks[chunk_sequence] = text
+            # Every drone numbers its long texts from 1 (2026-12-24): kept per drone, and only for seconds. Two drones started
+            # together used the same numbers, and one could be shown with the guardian state of the other.
+            now, key = time.monotonic(), (int(message.get_srcSystem() or 0), int(message.get_srcComponent() or 0), text_id)
+            self.text_chunks = {k: v for k, v in self.text_chunks.items() if now - v[0] < self.TEXT_PARTS_S}
+            parts = self.text_chunks.setdefault(key, [now, {}])[1]
+            parts[chunk_sequence] = text
             if len(text.encode('utf-8', errors='replace')) >= 50:
                 return
-            text = ''.join(chunks[index] for index in sorted(chunks))
-            self.text_chunks.pop(text_id, None)
+            self.text_chunks.pop(key, None)
+            if len(parts) <= max(parts):      # a part was lost on the radio
+                if 0 not in parts and int(getattr(message, 'severity', 6)) > 4:
+                    return
+                text = ' … '.join([''] * (0 not in parts) + [parts[index] for index in sorted(parts)])
+            else:
+                text = ''.join(parts[index] for index in sorted(parts))
 
         with self.state_lock:
             source = int(message.get_srcSystem() or 0)
@@ -755,7 +780,14 @@ class MavlinkBridge:
                 if not 0 < src < 255 or self._claim(src, link):
                     if link is not None:
                         self.rx_bytes += len(msg.get_msgbuf()); self.rx_packets += 1
-                    self._handle(msg)
+                    self._handled(msg)
+
+    def _handled(self, msg):
+        """One unexpected message must not end the link it came on (2026-12-24: the reader of an extra link stopped for good)."""
+        try:
+            self._handle(msg)
+        except Exception as exc:
+            self._append_log('ERROR', f'{msg.get_type()} from system {msg.get_srcSystem()} was not understood: {exc!r}')
 
     def forget_link(self, link):
         """A link was closed or changed: its drones may be heard elsewhere now."""
@@ -1331,7 +1363,7 @@ class MavlinkBridge:
                             source = 0 if msg.get_type() == 'BAD_DATA' else int(msg.get_srcSystem())
                             if 0 < source < 255 and not self._claim(source, None):
                                 continue          # this drone is on an extra link
-                            self._handle(msg)
+                            self._handled(msg)
                             self._follow_drone(sender, msg)
                             src = msg.get_srcSystem() if msg.get_type() != 'BAD_DATA' else 0
                             if 0 < src < 255 and self.udp_peers.get(src) != sender and msg.get_type() == 'HEARTBEAT':

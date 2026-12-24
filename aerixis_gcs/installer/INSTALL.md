@@ -51,6 +51,12 @@ The installer is not code-signed yet. Windows SmartScreen may say "Windows prote
 click **More info**, then **Run anyway**. The simulators are shown but greyed out:
 they need Linux. Uninstall from **Settings → Apps**. Your settings stay in `%APPDATA%\AERIXIS`.
 
+**"Smart App Control blocked an app that may be unsafe".** Some Windows 11 computers show this, and there is no
+**Run anyway**: this protection starts only programs whose publisher Windows knows. Nothing is broken, and nothing in
+the installer can change it before it is signed. Until then use another computer or the Linux version. The owner of
+the computer can switch Smart App Control off (Windows Security → App & browser control), but that takes the
+protection away for every program on it.
+
 **Windows Firewall stays on.** The installer adds rules for this program only: it may receive data from
 private networks (the HM30 cable, your router, an MK15 hotspot), and nothing from the internet. If a drone
 still shows "no heartbeat", open **Help desk** in the program: it checks the firewall, the cable, the

@@ -21,9 +21,20 @@ Download from the [Releases](../../releases) page:
 Linux: `sudo apt install ./aerixis-gcs_<version>_all.deb`, then open **AERIXIS Mission Control**
 from the menu. The first start opens **AERIXIS Setup**.
 
+### Updates
+
+AERIXIS Mission Control looks here for a new version when it is online and shows it on its **Updates**
+page: what is new, and whether it is a stable or a test version. One button downloads it, checks its
+signature and installs it; settings and missions stay. It never installs while a drone is flying.
+
+- **Stable** versions are offered to everybody.
+- **Test** versions are built from every change to `aerixis_gcs/` (tests, the installers, and a run on a
+  real Windows). They are offered only to people who switch test versions on in the Updates page.
+
+Versions 1.0 to 1.4 cannot update themselves: install a newer one over them once.
+
 Simulator on Linux (Ubuntu 22.04 only): `aerixis-setup add sim_light --build` downloads and builds
-everything it needs: ROS 2 Humble (apt), this repository's AERIXIS core (git, needs your GitHub
-login while the repository is private), PX4 v1.16.1 from github.com/PX4 with the AERIXIS patch,
+everything it needs: ROS 2 Humble (apt), this repository's AERIXIS core (git), PX4 v1.16.1 from github.com/PX4 with the AERIXIS patch,
 and the Micro XRCE-DDS agent. It takes 1-2 hours and about 15 GB. `sim_3d` adds Gazebo Harmonic.
 
 Windows: run the `.exe`. The simulators need Linux (on Windows: WSL2 with Ubuntu 22.04, then the
@@ -37,7 +48,7 @@ the release image is loaded with `install_onboard_pi5.sh`.
 | Folder | What it is |
 |---|---|
 | `aerixis_core/` | **AERIXIS core**, the onboard software: Aerostack2 (modified) in `framework/`, the AERIXIS packages in `aerixis/` (flight controller bridge, mission manager, planner, rescue runtime, FC guardian, avoidance, A8 tracker + AI, drone link), launchers in `launch/`, the Raspberry Pi 5 Docker image (`docker/raspberrypi5/`) and docs (`docs/IMPLEMENTATION_STATUS.md` is the detailed engineering log) |
-| `aerixis_gcs/` | **AERIXIS Mission Control**, the ground control station: Python backend, web UI (GUI 1/2/3), drone link (MAVLink radio or Ethernet/UDP over SIYI), mission planner, installers (`installer/`, `tools/build_deb.sh`, `tools/build_windows.sh`) |
+| `aerixis_gcs/` | **AERIXIS Mission Control**, the ground control station: Python backend, web UI (GUI 1 with the menu on the left, GUI 2 with the menu on top), drone link (MAVLink radio or Ethernet/UDP over SIYI), mission planner, installers (`installer/`, `tools/build_deb.sh`, `tools/build_windows.sh`) |
 | `sitl/` | PX4 v1.16.1 SITL changes (`px4-v1.16.1-aerixis.patch`, `px4-rc.as2`) and the SITL runner `run_px4_sitl.sh` |
 
 Not included on purpose: build outputs, logs, flight records, the Copilot model, real pairing

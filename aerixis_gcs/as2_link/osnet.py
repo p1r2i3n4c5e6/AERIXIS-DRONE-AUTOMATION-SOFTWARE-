@@ -28,6 +28,8 @@ NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)      # no black console f
 VIRTUAL_LINUX = ('lo', 'docker', 'veth', 'br-', 'virbr', 'p2p', 'tun', 'tap', 'tailscale', 'wg', 'zt', 'vmnet', 'vboxnet')
 VIRTUAL_WINDOWS = re.compile(r'hyper-v|vmware|virtualbox|loopback|npcap|tap-windows|wintun|wireguard|tailscale|zerotier|'
                              r'vethernet|bluetooth|wan miniport|teredo|isatap|openvpn', re.I)
+# The network card of a Windows that runs inside a virtual machine. The host's own switches are called "Hyper-V Virtual Ethernet Adapter".
+REAL_WINDOWS = re.compile(r'microsoft hyper-v network adapter', re.I)
 HOTSPOT_NETS = (ipaddress.ip_network('192.168.137.0/24'),   # Windows "Mobile hotspot"
                 ipaddress.ip_network('10.42.0.0/16'))       # NetworkManager "Shared to other computers"
 CACHE_S = 4.0 if not WINDOWS else 12.0                      # PowerShell needs a second or two: ask it seldom
@@ -235,7 +237,7 @@ def parse_windows(text):
             ssid=str(profile.get('n') or '') if wifi and up else '', up=up, addresses=addresses.get(index, []),
             gateway=gateways.get(index, ''), mac=clean_mac(a.get('m')),
             speed_mbps=round(speed / 1e6) if 0 < speed < 1e12 else None,
-            virtual=bool(a.get('v')) or bool(VIRTUAL_WINDOWS.search(f'{name} {about}')),
+            virtual=not REAL_WINDOWS.match(about) and (bool(a.get('v')) or bool(VIRTUAL_WINDOWS.search(f'{name} {about}'))),
             category=str(profile.get('k') or '').lower(), dhcp=origin.get(index, '').lower() == 'dhcp'))
     _really_there(adapters)
     neighbours = {}

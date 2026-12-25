@@ -119,7 +119,59 @@ def processes(folder):
     return found
 
 
-def stop(folder, timeout_s=15.0, look=processes):
+def started_by():
+    """{process id: (the one that started it, when it was started)} of everything that runs."""
+    import ctypes
+    from ctypes import wintypes
+
+    class Entry(ctypes.Structure):
+        _fields_ = [('size', wintypes.DWORD), ('usage', wintypes.DWORD), ('id', wintypes.DWORD), ('heap', ctypes.c_size_t), ('module', wintypes.DWORD),
+                    ('threads', wintypes.DWORD), ('parent', wintypes.DWORD), ('priority', wintypes.LONG), ('flags', wintypes.DWORD), ('name', wintypes.WCHAR * 260)]
+    kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+    kernel.CreateToolhelp32Snapshot.restype = kernel.OpenProcess.restype = wintypes.HANDLE
+    kernel.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
+    kernel.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel.Process32FirstW.argtypes = kernel.Process32NextW.argtypes = [wintypes.HANDLE, ctypes.POINTER(Entry)]
+    kernel.GetProcessTimes.argtypes = [wintypes.HANDLE] + [ctypes.POINTER(ctypes.c_ulonglong)] * 4
+    listing = kernel.CreateToolhelp32Snapshot(2, 0)                  # TH32CS_SNAPPROCESS
+    if listing in (None, wintypes.HANDLE(-1).value):
+        return {}
+    found, entry = {}, Entry(size=ctypes.sizeof(Entry))
+    try:
+        more = kernel.Process32FirstW(listing, ctypes.byref(entry))
+        while more:
+            born, *others = [ctypes.c_ulonglong() for _ in range(4)]
+            handle = kernel.OpenProcess(0x1000, False, entry.id)     # PROCESS_QUERY_LIMITED_INFORMATION
+            if handle:
+                kernel.GetProcessTimes(handle, ctypes.byref(born), *[ctypes.byref(o) for o in others])
+                kernel.CloseHandle(handle)
+            found[entry.id] = (entry.parent, born.value)
+            more = kernel.Process32NextW(listing, ctypes.byref(entry))
+    finally:
+        kernel.CloseHandle(listing)
+    return found
+
+
+def to_close(running, family, me):
+    """The running program and what it started (video program, chat model), but never this installer: "Install" on the Updates page
+    is pressed in the program, so the installer is one of the programs it started. "taskkill /T" closed the installer too, and the
+    update ended with the old version and no program (seen on 2026-12-25)."""
+    spared, pid = {me}, me
+    while pid in family and family[pid][0] not in running and family[pid][0] not in spared:
+        pid = family[pid][0]
+        spared.add(pid)
+    closing, before = set(running), 0
+    while len(closing) != before:
+        before = len(closing)
+        for pid, (parent, born) in family.items():
+            # Windows gives the number of an ended program to a new one: a child is younger than the one that started it.
+            if parent in closing and pid not in spared and born >= family.get(parent, (0, 0))[1]:
+                closing.add(pid)
+    return sorted(closing)
+
+
+def stop(folder, timeout_s=15.0, look=processes, family=started_by):
     """Closes the window and the server that run from <folder>\\python. 0 = nothing of it runs any more."""
     python = Path(folder) / 'python'
     end = time.monotonic() + timeout_s
@@ -127,8 +179,7 @@ def stop(folder, timeout_s=15.0, look=processes):
     for pid in running:
         print(f'Closing process {pid}')
     while running and time.monotonic() < end:
-        for pid in running:
-            windows_tool('taskkill.exe', f'/PID {pid} /T /F')
+        windows_tool('taskkill.exe', '/F ' + ' '.join(f'/PID {pid}' for pid in to_close(running, family(), os.getpid())))
         time.sleep(0.5)
         running = look(python)
     return 1 if running else 0

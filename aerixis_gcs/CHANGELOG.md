@@ -5,6 +5,15 @@ Start a line with New, Better, Fixed or Security. The first sentence is the titl
 Write "Tested:" (what was really tried) and, if everybody should update soon, "Important: yes".
 Test versions show the part "Next" or the part of the version they lead to, plus the messages of the new commits.
 
+## 1.5.5 (2026-12-25) Updates on Windows install again
+
+On Windows the button Install closed the program and nothing was installed. Now the new version is installed and opens by itself.
+
+- Fixed: On Windows the button Install on the Updates page installs the new version. The installer had closed itself together with the program.
+- Fixed: The network search always shows the network of a Windows that runs in a virtual machine. Now and then it was missing.
+
+Tested: on a real Windows, the button Install in versions 1.5.2, 1.5.3 and 1.5.4. Also on Ubuntu 22.04 and 24.04.
+
 ## 1.5.4 (2026-12-24) Faults found in a full check of the program
 
 Every part of the ground station was read and checked for faults that show only on a bad day. These were found and repaired.

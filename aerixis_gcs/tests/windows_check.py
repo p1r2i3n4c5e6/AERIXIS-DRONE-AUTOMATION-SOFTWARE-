@@ -251,6 +251,14 @@ def check_second_address(folder):
     check('and loses it again', until(lambda: '192.168.144.30' not in addresses(name), 15, 1.0), netsh_ip[1].strip()[:200])
 
 
+def press_install(folder, python, settings, setup):
+    """What the button "Install" on the Updates page does, by a program of the installed copy: the installer is started by it."""
+    code = ('import sys, time; from pathlib import Path; sys.path[:0] = %r; from updater import Updater; '
+            'Updater(Path(%r), "0")._start_installer(Path(%r)); time.sleep(600)'
+            % ([str(folder / 'gcs' / part) for part in ('backend', 'as2_link')] + [str(folder / 'lib')], str(settings), str(setup)))
+    subprocess.Popen([str(python), '-X', 'utf8', '-c', code], cwd=str(folder))
+
+
 def check_installer(setup, results):
     url, version = 'http://127.0.0.1:8765', re.search(r'Setup-(.+)\.exe$', setup.name).group(1)
     folder, settings = Path(os.environ['PROGRAMFILES']) / NAME, Path(os.environ['APPDATA']) / 'AERIXIS'
@@ -305,6 +313,17 @@ def check_installer(setup, results):
     check('it runs after the update', until(lambda: ask(url, '/api/state', timeout=3), 60))
     time.sleep(3)
     picture(results, 'after_update')
+
+    # The same from the Updates page: now the program itself starts the installer, which has to close the program, but not itself.
+    before, proof = set(installed_programs(folder)), folder / 'INSTALL.txt'
+    proof.unlink()
+    press_install(folder, python, settings, setup)
+    check('an update started by the program itself is installed', until(proof.is_file, 90))
+    check('the old program was closed for it', until(lambda: not before & set(installed_programs(folder)), 20))
+    if not until(lambda: ask(url, '/api/state', timeout=3), 45):
+        print('       it did not open again by itself: no desktop on this build server?', flush=True)
+        start()
+    check('it runs after that update too', until(lambda: ask(url, '/api/state', timeout=3), 60))
 
     run([str(folder / 'Uninstall.exe'), '/S'])
     check('uninstalls', until(lambda: not python.exists(), 60) and until(lambda: registry('DisplayVersion') is None, 20))

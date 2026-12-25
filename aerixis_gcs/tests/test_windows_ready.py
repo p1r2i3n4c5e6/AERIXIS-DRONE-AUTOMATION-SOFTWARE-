@@ -138,9 +138,24 @@ def test_the_running_program_is_closed_before_an_update(monkeypatch, capsys):
     alive = {11: 'pythonw.exe', 12: 'pythonw.exe'}; killed = []
     monkeypatch.setattr(setup, 'windows_tool', lambda name, line: killed.append(line) or alive.clear() or 0)
     seen = []
-    assert setup.stop('C:/x', look=lambda folder: seen.append(folder.name) or dict(alive)) == 0
-    assert seen[0] == 'python' and killed[0] == '/PID 11 /T /F', 'only programs of the python folder, not the uninstaller'
-    assert setup.stop('C:/x', timeout_s=0.1, look=lambda folder: {13: 'x'}) == 1
+    assert setup.stop('C:/x', look=lambda folder: seen.append(folder.name) or dict(alive), family=dict) == 0
+    assert seen[0] == 'python' and killed[0] == '/F /PID 11 /PID 12', 'only programs of the python folder, not the uninstaller'
+    assert setup.stop('C:/x', timeout_s=0.1, look=lambda folder: {13: 'x'}, family=dict) == 1
+
+
+def test_an_update_does_not_close_its_own_installer():
+    """2026-12-25: "Install" on the Updates page is pressed in the program, so the installer is one of the programs it started. It closed
+    itself together with the program: no new version, and no program any more."""
+    window, server, video, page, installer, me = 11, 12, 20, 22, 30, 31
+    family = {4: (0, 0), 5: (4, 1), window: (5, 10), server: (window, 11), video: (server, 50), 21: (video, 51), page: (window, 52),
+              installer: (server, 100), me: (installer, 101), 32: (installer, 102), 40: (5, 5),
+              41: (server, 3)}                                  # older than the server: Windows gave the number of its real parent away
+    assert setup.to_close({window: 'x', server: 'x'}, family, me) == [window, server, video, 21, page]
+    by_hand = {**family, installer: (5, 100)}
+    assert setup.to_close({window: 'x', server: 'x'}, by_hand, me) == [window, server, video, 21, page]
+    assert setup.to_close({window: 'x', server: 'x'}, {}, me) == [window, server], 'Windows tells nothing: at least the program itself'
+    asked_by_shell = {**family, installer: (29, 100), 29: (server, 99)}
+    assert setup.to_close({server: 'x'}, asked_by_shell, me) == [server, video, 21], 'whatever lies between the program and its installer'
 
 
 def test_the_installer_script():

@@ -74,6 +74,18 @@ def test_the_network_of_a_virtual_computer_counts():
     assert [a['device'] for a in found if not a['virtual']] == ['Ethernet']
 
 
+def test_the_card_of_a_virtual_computer_always_counts():
+    """GitHub's Windows, 2026-12-25: two entries for one card. Once Windows gave the second one an address of another adapter, and the
+    computer's real network was missing in the list."""
+    main = (14, 'Ethernet 3', 'Microsoft Hyper-V Network Adapter #3', 'Up', '7C-ED-8D-53-F7-87', False)
+    twin = (5, 'Ethernet 4', 'Mellanox ConnectX-5 Ex Virtual Adapter', 'Up', '7C-ED-8D-53-F7-87', False)
+    switch = (11, 'vEthernet (nat)', 'Hyper-V Virtual Ethernet Adapter', 'Up', '00-15-5D-D8-DE-0C', True)
+    for odd in (11, 5):
+        found = windows([switch, twin, main], [(odd, '172.21.64.1', 20), (14, '10.1.0.50', 20)], [(14, '10.1.0.1')])
+        shown = [a['device'] for a in found if not a['virtual'] and a['addresses']]
+        assert 'Ethernet 3' in shown and 'vEthernet (nat)' not in shown, odd
+
+
 def test_a_network_card_that_hyper_v_shares_is_still_found():
     """The switch takes the card over: the address moves to "vEthernet", with the MAC of the card. Other virtual ones stay hidden."""
     found = windows([(3, 'Ethernet', 'Realtek PCIe GbE Family Controller', 'Up', '00-E0-4C-00-00-01', False), (9, 'vEthernet (LAN)', 'Hyper-V Virtual Ethernet Adapter', 'Up', '00-E0-4C-00-00-01', True),

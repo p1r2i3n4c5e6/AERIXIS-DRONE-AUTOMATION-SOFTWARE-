@@ -16,7 +16,6 @@ Download from the [Releases](../../releases) page:
 | `aerixis-gcs_<version>_all.deb` | Ubuntu 22.04 / 24.04 laptop | AERIXIS Mission Control with all its dependencies. Optional parts from the setup wizard: AI Copilot, light simulator, 3D simulator |
 | `AERIXIS-Mission-Control-Setup-<version>.exe` | Windows 10 / 11 | AERIXIS Mission Control with its own Python and every library; optional AI Copilot |
 | `aerixis-gcs-<version>-linux.tar.gz` | any Linux | the same ground station as the .deb, installed by `./install.sh` |
-| `aerixis-onboard-pi5-*.tar.zst.part*` + `install_onboard_pi5.sh` | Raspberry Pi 5 | the onboard software (Docker image) |
 
 Linux: `sudo apt install ./aerixis-gcs_<version>_all.deb`, then open **AERIXIS Mission Control**
 from the menu. The first start opens **AERIXIS Setup**.
@@ -40,8 +39,8 @@ and the Micro XRCE-DDS agent. It takes 1-2 hours and about 15 GB. `sim_3d` adds 
 Windows: run the `.exe`. The simulators need Linux (on Windows: WSL2 with Ubuntu 22.04, then the
 Linux steps inside it).
 
-Raspberry Pi 5: see [aerixis_core/docker/raspberrypi5/README.md](aerixis_core/docker/raspberrypi5/README.md);
-the release image is loaded with `install_onboard_pi5.sh`.
+Raspberry Pi 5: the onboard software is not on the Releases page yet. How to build and install its Docker image:
+[aerixis_core/docker/raspberrypi5/README.md](aerixis_core/docker/raspberrypi5/README.md).
 
 ## What is in this repository
 
@@ -82,5 +81,6 @@ The Pi needs a stable 5.1 V / 5 A supply: undervoltage throttles the CPU and cau
 
 ## Known limitations
 - Field validation is ongoing; see `aerixis_core/docs/IMPLEMENTATION_STATUS.md`.
-- The installers are not code-signed: Windows SmartScreen asks for "More info → Run anyway".
+- The installers are not code-signed: Windows SmartScreen asks for "More info → Run anyway". Windows 11 computers with
+  *Smart App Control* switched on block them completely: see the [installation guide](aerixis_gcs/installer/INSTALL.md).
 - Some developer scripts still assume `~/aerostack2` and `~/aerixis_gcs`; `setup.sh` creates them.
